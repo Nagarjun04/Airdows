@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a problem with setup, discovery, connecting, or playback.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, [report privately](https://github.com/Nagarjun04/Airdows/security/advisories/new).
+        Leave out device names, addresses, keys, and config.json.
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What went wrong?
+      options:
+        - Install or launch failed
+        - Speaker missing from AirPlay
+        - Speaker visible but connection fails
+        - Connected but silent
+        - Audio skips, stops, or is delayed
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Airdows version and installation method
+      placeholder: 0.2.2 via Python package, local build, or commit ID
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Devices and software
+      description: Include Windows and iOS versions, sender app, and output type if relevant.
+      placeholder: Windows 11, iOS 18, Podcasts, USB headphones
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include what you expected and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Checks and redacted log excerpts
+      description: Did Airdows show Ready? Did the Safari check succeed? Share only relevant lines.

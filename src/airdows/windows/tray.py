@@ -1,0 +1,322 @@
+"""Windows tray controls with a small, optional setup window."""
+
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import logging
+import threading
+from queue import Empty, SimpleQueue
+
+import pystray
+from PIL import Image, ImageDraw
+from pystray import Menu, MenuItem
+
+from ..app import AirdowsEngine, PlaybackState, ReceiverStatus
+from ..audio import list_wasapi_output_devices
+from ..config import AirdowsConfig, normalize_speaker_name
+from .autostart import is_autostart_enabled, set_autostart_enabled
+from .firewall import is_public_network, request_firewall_setup
+from .panel import ReceiverPanel
+
+log = logging.getLogger("airdows.windows.tray")
+
+
+def render_tray_icon(state: PlaybackState = PlaybackState.IDLE, size: int = 64) -> Image.Image:
+    """Draw a scalable audio broadcast glyph for both light and dark taskbars."""
+    color = {
+        PlaybackState.IDLE: "#006b51",
+        PlaybackState.STREAMING: "#009862",
+        PlaybackState.PAUSED: "#b46612",
+    }[state]
+    image = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((4, 4, 252, 252), radius=62, fill=color)
+    for radius in (86, 50):
+        draw.arc(
+            (128 - radius, 128 - radius, 128 + radius, 128 + radius), 133, 407, fill="white", width=17
+        )
+    draw.polygon([(128, 123), (81, 206), (175, 206)], fill="white")
+    return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+class AirdowsTrayApp:
+    """Run all UI changes on the Tk thread, keeping audio and discovery independent."""
+
+    def __init__(self, config: AirdowsConfig) -> None:
+        self.config = config
+        self._loop = asyncio.new_event_loop()
+        self.engine = AirdowsEngine(config, on_status_change=self._on_status_change)
+        self._icon: pystray.Icon | None = None
+        self._last_state = PlaybackState.IDLE
+        self._queue = SimpleQueue()
+        self._ready = False
+        self._checking = False
+        self._address = ""
+        self._panel: ReceiverPanel
+        self._updating = False
+        self._pending = set()
+
+    def status_text(self):
+        if not self._ready:
+            return "Starting…"
+        if self.engine.status.state == PlaybackState.IDLE and self.engine.server.address == "127.0.0.1":
+            return "Waiting for Wi-Fi"
+        return {
+            PlaybackState.IDLE: "Ready",
+            PlaybackState.PAUSED: "Paused",
+            PlaybackState.STREAMING: "Playing",
+        }[self.engine.status.state]
+
+    def _post(self, fn, *args):
+        self._queue.put((fn, args))
+
+    def _submit(self, coro, callback):
+        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        self._pending.add(future)
+        future.add_done_callback(lambda done: self._post(self._finish, done, callback))
+
+    def _finish(self, future, callback):
+        self._pending.discard(future)
+        callback(future)
+
+    def _tick(self):
+        try:
+            while True:
+                fn, args = self._queue.get_nowait()
+                fn(*args)
+        except Empty:
+            pass
+        except Exception:
+            log.exception("Tray action failed")
+            self._panel.error("Could not complete this action. See the Airdows log for details.")
+        if self._ready and self._address != self.engine.server.address:
+            self._address = self.engine.server.address
+            self._refresh()
+            self.check_network()
+        self._panel.root.after(100, self._tick)
+
+    def _on_status_change(self, _status: ReceiverStatus):
+        self._post(self._refresh)
+
+    def _refresh(self):
+        self._panel.refresh()
+        if self._icon is not None:
+            st = self.engine.status
+            if st.state != self._last_state:
+                self._last_state = st.state
+                self._icon.icon = render_tray_icon(st.state)
+            label = self._now_playing_label(None) if st.track_title else self.status_text()
+            title = f"{self.config.speaker_name}\n{label}"
+            self._icon.title = title.encode("utf-16-le")[:248].decode("utf-16-le", "ignore")
+            self._icon.update_menu()
+
+    def _status_label(self, _item) -> str:
+        return f"{self.status_text()}  ·  {self.config.speaker_name}"
+
+    def _now_playing_label(self, _item) -> str:
+        st = self.engine.status
+        track = " — ".join(s for s in (st.track_title, st.track_artist) if s)
+        return f"♪ {track[:90]}"
+
+    def _build_device_menu(self) -> Menu:
+        items = [
+            MenuItem(
+                "Windows default",
+                lambda: self._post(self.switch_device, None),
+                checked=lambda _: self.config.output_device is None,
+                radio=True,
+            )
+        ]
+        for dev in list_wasapi_output_devices():
+            items.append(
+                MenuItem(
+                    dev.name,
+                    lambda *, name=dev.name: self._post(self.switch_device, name),
+                    checked=lambda _, n=dev.name: self.config.output_device == n,
+                    radio=True,
+                )
+            )
+        return Menu(*items)
+
+    def _build_latency_menu(self) -> Menu:
+        return Menu(
+            *[
+                MenuItem(
+                    f"+{ms} ms" if ms else "0 ms (default)",
+                    lambda *, v=ms: self._post(self.engine.set_latency_offset, v),
+                    checked=lambda _, v=ms: self.config.latency_offset_ms == v,
+                    radio=True,
+                )
+                for ms in (0, 50, 100, 150, 250)
+            ]
+        )
+
+    def switch_device(self, name):
+        # All PortAudio lifecycle calls must run on the same initialized thread.
+        self._submit(self._switch_device(name), self._switched)
+
+    async def _switch_device(self, name):
+        self.engine.switch_output_device(name)
+
+    def _switched(self, future):
+        try:
+            future.result()
+        except RuntimeError:
+            self._panel.error("Windows could not open this output. Check that it is connected.")
+        self._refresh()
+
+    def rename(self, name):
+        name = normalize_speaker_name(name)
+        if name == self.config.speaker_name or self._updating:
+            return
+        self._updating = True
+        self.config.speaker_name = name
+        self.config.save()
+        self._refresh()
+        self._submit(self.engine.server.update_advertisement(), self._renamed)
+
+    def refresh_discovery(self):
+        if not self._updating and self._ready:
+            self._updating = True
+            self._submit(self.engine.server.update_advertisement(), self._renamed)
+
+    def _renamed(self, future):
+        self._updating = False
+        future.result()
+        self._refresh()
+
+    def _toggle_autostart(self):
+        if not set_autostart_enabled(not is_autostart_enabled()):
+            self._panel.error("Windows could not update the sign-in setting.")
+        self._refresh()
+
+    def check_network(self):
+        if self._checking or not self._ready:
+            return
+        self._checking = True
+
+        def check():
+            self._post(self._network_checked, is_public_network(self.engine.server.address))
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _network_checked(self, public):
+        self._checking = False
+        self._panel.network_status(public)
+
+    def allow_firewall(self):
+        self._panel.action.configure(state="disabled")
+        self._panel.note.configure(text="Waiting for Windows approval…")
+
+        def configure():
+            ok = request_firewall_setup(port=self.config.port)
+            self._post(self._firewall_result, ok)
+
+        threading.Thread(target=configure, daemon=True).start()
+
+    def _firewall_result(self, ok):
+        self._panel.action.configure(state="normal")
+        self._panel.note.configure(
+            text=(
+                "Airdows is allowed on private local networks."
+                if ok
+                else "Setup was canceled or failed. You can try again from the tray."
+            )
+        )
+
+    def quit(self):
+        self._panel.root.quit()
+
+    def _build_menu(self) -> Menu:
+        return Menu(
+            MenuItem(self._status_label, lambda: self._post(self._panel.show), default=True),
+            MenuItem(
+                self._now_playing_label,
+                None,
+                enabled=False,
+                visible=lambda _: bool(self.engine.status.track_title),
+            ),
+            Menu.SEPARATOR,
+            MenuItem("Output device", self._build_device_menu()),
+            MenuItem("Sync offset", self._build_latency_menu()),
+            MenuItem("Rename speaker…", lambda: self._post(self._panel.rename)),
+            MenuItem("Refresh discovery", lambda: self._post(self.refresh_discovery)),
+            Menu.SEPARATOR,
+            MenuItem(
+                "Start with Windows",
+                lambda: self._post(self._toggle_autostart),
+                checked=lambda _: is_autostart_enabled(),
+            ),
+            MenuItem("Allow on private networks…", lambda: self._post(self.allow_firewall)),
+            Menu.SEPARATOR,
+            MenuItem("Quit", lambda: self._post(self.quit)),
+        )
+
+    def _started(self, future):
+        try:
+            future.result()
+        except Exception as exc:
+            log.exception("Receiver startup failed")
+            msg = f"Could not start Airdows on port {self.config.port}.\n\n{exc}"
+            if 10048 in (getattr(exc, "winerror", None), getattr(exc, "errno", None)):
+                msg = "Port is in use. If Airdows is already running, click its icon in the system tray."
+            self._panel.error(msg)
+            self.quit()
+            return
+        self._ready = True
+        self._refresh()
+        self.check_network()
+
+    def _run_receiver(self):
+        """Initialize COM on the worker that opens and closes WASAPI streams."""
+        ole = ctypes.WinDLL("ole32")
+        # COINIT_MULTITHREADED. Both S_OK and S_FALSE need CoUninitialize.
+        result = ole.CoInitializeEx(None, 0)
+        if result < 0:
+            log.warning("Audio thread COM initialization returned %#x", result & 0xFFFFFFFF)
+        try:
+            self._loop.run_forever()
+        finally:
+            if result >= 0:
+                ole.CoUninitialize()
+
+    def run(self, background=False):
+        from ctypes import windll
+
+        windll.user32.SetProcessDPIAware()
+        self._panel = ReceiverPanel(self, render_tray_icon(size=128))
+        self._icon = pystray.Icon(
+            "Airdows", icon=render_tray_icon(), title="Starting Airdows…", menu=self._build_menu()
+        )
+        thread = threading.Thread(target=self._run_receiver, name="Receiver", daemon=True)
+        thread.start()
+        try:
+            self._icon.run_detached()
+            self._submit(self.engine.start(), self._started)
+            if not background:
+                self._panel.show()
+            self._tick()
+            self._panel.root.mainloop()
+        finally:
+            self._icon.stop()
+            self._panel.root.destroy()
+            try:
+                asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop).result(timeout=10)
+            finally:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                thread.join(3)
+                self._loop.close()
+
+    async def _shutdown(self):
+        if self._pending:
+            await asyncio.gather(
+                *(asyncio.wrap_future(f) for f in self._pending), return_exceptions=True
+            )
+        await self.engine.stop()
+        tasks = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self._loop.shutdown_asyncgens()
+        await self._loop.shutdown_default_executor()

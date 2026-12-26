@@ -1,0 +1,80 @@
+<img src="docs/airdows.png" width="76" height="76" align="right" alt="Airdows tray icon">
+
+# Airdows
+
+Play audio from your iPhone through your Windows speakers or headphones. Airdows sits in the system tray and appears as a speaker in the iPhone’s AirPlay picker.
+
+[![Windows tests](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml/badge.svg)](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
+
+**[Install](#install-on-windows) · [Connect an iPhone](#connect-an-iphone) · [Troubleshoot](#troubleshooting) · [Contribute](CONTRIBUTING.md)**
+
+## Install on Windows
+
+Use 64-bit Windows with [Python 3.13 or 3.12](https://www.python.org/downloads/windows/) including Tk and the Python launcher. The [first public release](https://github.com/Nagarjun04/Airdows/releases/tag/v0.2.2) includes the Python package and source code. You can also [build a standalone executable](#build-a-standalone-executable).
+
+Open PowerShell and run these commands with Python 3.13. If you have Python 3.12, change `-3.13` to `-3.12`.
+
+```powershell
+$app = "$env:LOCALAPPDATA\Airdows"
+py -3.13 -m venv "$app"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.2.2/airdows-0.2.2-py3-none-any.whl"
+& "$app\Scripts\airdows.exe"
+```
+
+To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\airdows.exe`. You can pin this launcher to Start. Leave its folder in place.
+
+## Connect an iPhone
+
+1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename** to give the speaker a name like *Desk*.
+2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.
+3. Select **Output** in Airdows to choose speakers or headphones. Use **Hide to tray** to keep listening. Closing the window also leaves the receiver running. Choose **Quit** to disconnect.
+
+After a restart, open Airdows again before connecting. To start it automatically, right-click the tray icon and enable **Start with Windows**. The same menu has **Sync offset** and **Refresh discovery**.
+
+> [!IMPORTANT]
+> Airdows accepts audio without a PIN by default. Anyone who can reach the receiver may be able to play audio. Use a trusted network and avoid exposing the app to the internet. See [Security](SECURITY.md) for the network and privacy details.
+
+## What works
+
+- One audio sender at a time, with track and artist information when available.
+- Discovery through Apple Bonjour if installed, with a built-in Zeroconf fallback.
+- Buffered AAC and real-time ALAC playback tested over Wi-Fi from an iPhone on v0.2.2. Automated tests also cover PCM, classic RAOP, pause, track changes, and reconnects.
+- Windows audio through WASAPI, with DirectSound and MME fallback where available.
+
+This project focuses on audio. Video, screen mirroring, Spotify Connect, and synchronized multiroom playback are outside its scope. Protected content, some older encrypted streams, and some seek or timing behavior may be unsupported.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| Speaker missing | Check **Ready**, then open the full **Test in iPhone Safari** address displayed by Airdows. If it says *Airdows is reachable*, the control port works. Choose **Refresh discovery** in the tray and reopen the [AirPlay picker](https://support.apple.com/en-ie/105068). |
+| Safari cannot reach the PC | Check for guest Wi-Fi isolation, a VPN, or a firewall blocking the app. Review the [Windows network profile](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/essential-network-settings-and-tasks-in-windows). Keep public networks marked Public. |
+| Unable to connect after restarting | Open Airdows, wait for **Ready**, check **Output**, then select the speaker again. The iPhone may still list a speaker after the receiver closes. |
+| Connected but silent | Check **Output**, the Windows volume mixer, and iPhone volume. Try a voice memo. If only one app fails, include its name in your report. |
+
+On a trusted Private network, **Allow on private Wi-Fi** requests Windows administrator approval for local firewall rules. This is optional. The [security guide](SECURITY.md) explains how the rules differ between Python and standalone builds.
+
+Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/new?template=bug_report.yml) with your Windows and iOS versions and the steps you tried. Remove names, addresses, and identifiers from any log excerpts. Keep `config.json` private.
+
+## Build a standalone executable
+
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.2.2.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[build]"
+.\build.ps1
+```
+
+The unsigned build is in `dist\Airdows.exe`. You can run it without Python. Quit any running copy before replacing it. To work on the code or run the test suite, follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Contribute
+
+Reports from different Windows audio devices and iOS versions are especially useful. You can also improve the setup guide, add a regression test, or [propose a feature](https://github.com/Nagarjun04/Airdows/issues/new?template=feature_request.yml). See the [contributor guide](CONTRIBUTING.md) and [community guidelines](CODE_OF_CONDUCT.md).
+
+## License and credits
+
+Airdows is free and open source under the [MIT License](LICENSE). Thanks to the projects behind [PyAV](https://pyav.org/), [python-sounddevice](https://python-sounddevice.readthedocs.io/), [Zeroconf](https://github.com/python-zeroconf/python-zeroconf), [pylibairplay](https://github.com/feedthedogs/pylibairplay), and [pyatv](https://github.com/postlund/pyatv). [Dependency notes](docs/dependencies.md) cover the other libraries and their licenses.
+
+Airdows is an independent project. AirPlay is a trademark of Apple Inc. Apple and Spotify do not sponsor or endorse this project.

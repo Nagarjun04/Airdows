@@ -1,0 +1,315 @@
+"""Windows WASAPI audio output stream with ring buffering and smooth gain."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import threading
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+import sounddevice as sd
+
+log = logging.getLogger("airdows.audio.player")
+
+
+@dataclass(frozen=True)
+class AudioOutputDevice:
+    """Represents a selectable Windows audio output device."""
+
+    index: int
+    name: str
+    hostapi: str
+    default_samplerate: int
+    is_default: bool = False
+
+
+def list_wasapi_output_devices() -> list[AudioOutputDevice]:
+    """Enumerate Windows WASAPI output devices (falling back to all outputs if none)."""
+    hostapis = sd.query_hostapis()
+    wasapi_idx = next(
+        (idx for idx, api in enumerate(hostapis) if "wasapi" in api["name"].lower()),
+        None,
+    )
+    # sounddevice.default refers to MME on Windows, even when using WASAPI.
+    default_out = sd.default.device[1]
+    if wasapi_idx is not None:
+        default_out = hostapis[wasapi_idx]["default_output_device"]
+    devices = sd.query_devices()
+
+    results: list[AudioOutputDevice] = []
+    for idx, dev in enumerate(devices):
+        if dev["max_output_channels"] < 2:
+            continue
+        if wasapi_idx is not None and dev["hostapi"] != wasapi_idx:
+            continue
+        api_name = hostapis[dev["hostapi"]]["name"]
+        results.append(
+            AudioOutputDevice(
+                index=idx,
+                name=dev["name"],
+                hostapi=api_name,
+                default_samplerate=int(dev["default_samplerate"] or 44100),
+                is_default=(idx == default_out),
+            )
+        )
+    if not results:
+        for idx, dev in enumerate(devices):
+            if dev["max_output_channels"] >= 2:
+                api_name = hostapis[dev["hostapi"]]["name"]
+                results.append(
+                    AudioOutputDevice(
+                        index=idx,
+                        name=dev["name"],
+                        hostapi=api_name,
+                        default_samplerate=int(dev["default_samplerate"] or 44100),
+                        is_default=(idx == default_out),
+                    )
+                )
+    return results
+
+
+def resolve_output_device(device_name: str | None) -> tuple[int | None, int]:
+    """Resolve ``device_name`` to ``(device_index, preferred_sample_rate)``."""
+    devices = list_wasapi_output_devices()
+    if device_name:
+        for dev in devices:
+            if dev.name == device_name:
+                return dev.index, dev.default_samplerate
+        for dev in devices:
+            if device_name.lower() in dev.name.lower():
+                return dev.index, dev.default_samplerate
+    for dev in devices:
+        if dev.is_default:
+            return dev.index, dev.default_samplerate
+    if devices:
+        return devices[0].index, devices[0].default_samplerate
+    return None, 44100
+
+
+def _output_candidates(device_name: str | None):
+    """Try WASAPI first, then the same endpoint via a shared Windows backend."""
+    index, rate = resolve_output_device(device_name)
+    yield index, rate
+    if index is None:
+        return
+    devices = sd.query_devices()
+    hostapis = sd.query_hostapis()
+    name = devices[index]["name"]
+    for api_name in ("Windows DirectSound", "MME"):
+        for other, dev in enumerate(devices):
+            if other == index or dev["max_output_channels"] < 2:
+                continue
+            api = hostapis[dev["hostapi"]]
+            if api["name"] != api_name:
+                continue
+            if dev["name"] == name or (not device_name and other == api["default_output_device"]):
+                yield other, int(dev["default_samplerate"] or rate)
+                break
+
+
+def airplay_db_to_gain(volume_db: float) -> float:
+    """Convert AirPlay dB attenuation (``-144.0`` mute to ``0.0`` max) to linear gain."""
+    if volume_db <= -144.0:
+        return 0.0
+    if volume_db >= 0.0:
+        return 1.0
+    return float(10.0 ** (volume_db / 20.0))
+
+
+class AudioPlayer:
+    """Low-latency thread-safe ring-buffered audio output for Windows WASAPI."""
+
+    def __init__(
+        self,
+        device_name: str | None = None,
+        buffer_ms: int = 180,
+        latency_offset_ms: int = 0,
+        master_volume: float = 1.0,
+    ) -> None:
+        self.device_name = device_name
+        self.buffer_ms = max(40, buffer_ms)
+        self.latency_offset_ms = max(0, latency_offset_ms)
+        self.master_volume = max(0.0, min(1.0, master_volume))
+
+        self._lock = threading.Lock()
+        self._queue: deque[np.ndarray] = deque()
+        self._queued_frames = 0
+        self._partial = np.empty((0, 2), dtype=np.float32)
+        self._stream: sd.OutputStream | None = None
+        self._sample_rate = 44100
+        self._airplay_gain = 1.0
+        self._prebuffering = True
+        self._started = False
+        self._paused = False
+
+    @property
+    def sample_rate(self) -> int:
+        return self._sample_rate
+
+    def set_volume_db(self, volume_db: float) -> None:
+        with self._lock:
+            self._airplay_gain = airplay_db_to_gain(volume_db)
+
+    def set_master_volume(self, gain: float) -> None:
+        with self._lock:
+            self.master_volume = max(0.0, min(1.0, gain))
+
+    def set_latency_offset_ms(self, offset_ms: int) -> None:
+        with self._lock:
+            self.latency_offset_ms = min(1500, max(0, offset_ms))
+            self._prebuffering = True
+
+    def set_paused(self, paused: bool) -> None:
+        with self._lock:
+            self._paused = paused
+
+    def buffer_full(self) -> bool:
+        """Limit decoding ahead for fast, buffered TCP senders."""
+        with self._lock:
+            return self._queued_frames >= self._target_prebuffer_frames() + self._sample_rate // 4
+
+    def start(self, preferred_rate: int = 44100) -> int:
+        """Prefer the Windows device mix rate and resample decoded audio to match."""
+        self.stop()
+        errors = []
+        for device_idx, default_rate in _output_candidates(self.device_name):
+            rate = self._open_device(device_idx, default_rate, preferred_rate, errors)
+            if rate is not None:
+                return rate
+        log.error("Unable to open Windows audio: %s", " | ".join(errors))
+        raise RuntimeError("No working Windows audio output stream could be opened")
+
+    def _open_device(
+        self, device_idx: int | None, default_rate: int, preferred_rate: int, errors: list[str]
+    ) -> int | None:
+        for candidate_rate in dict.fromkeys((default_rate, preferred_rate, 48000, 44100)):
+            stream = None
+            try:
+                stream = sd.OutputStream(
+                    samplerate=candidate_rate,
+                    device=device_idx,
+                    channels=2,
+                    dtype="float32",
+                    blocksize=512,
+                    latency="low",
+                    callback=self._audio_callback,
+                )
+                stream.start()
+                self._stream = stream
+                self._sample_rate = int(candidate_rate)
+                self._started = True
+                self._prebuffering = True
+                log.info(
+                    "Audio output started: device=%s index=%s rate=%dHz",
+                    self.device_name or "System Default",
+                    device_idx,
+                    self._sample_rate,
+                )
+                return self._sample_rate
+            except (sd.PortAudioError, OSError, ValueError, RuntimeError) as exc:
+                if stream is not None:
+                    with contextlib.suppress(sd.PortAudioError, OSError):
+                        stream.close()
+                errors.append(f"device {device_idx} at {candidate_rate}Hz: {exc}")
+                log.debug(
+                    "OutputStream open failed at %dHz (dev=%s): %s", candidate_rate, device_idx, exc
+                )
+        return None
+
+    def switch_device(self, device_name: str | None) -> int:
+        """Switch audio output device cleanly."""
+        previous = self.device_name
+        self.device_name = device_name
+        if self._started:
+            try:
+                return self.start(self._sample_rate)
+            except RuntimeError:
+                self.device_name = previous
+                self.start(self._sample_rate)
+                raise
+        _, rate = resolve_output_device(device_name)
+        return rate
+
+    def enqueue(self, pcm: np.ndarray) -> None:
+        """Queue decoded float32 stereo PCM frames for playback."""
+        if pcm.size == 0:
+            return
+        max_frames = int(self._sample_rate * 2.5)
+        with self._lock:
+            self._queue.append(pcm)
+            self._queued_frames += len(pcm)
+            # Prevent runaway latency buildup on clock drift.
+            while self._queued_frames > max_frames and len(self._queue) > 1:
+                dropped = self._queue.popleft()
+                self._queued_frames -= len(dropped)
+
+    def flush(self) -> None:
+        """Drop all queued audio immediately (e.g., on seek or track skip)."""
+        with self._lock:
+            self._queue.clear()
+            self._partial = np.empty((0, 2), dtype=np.float32)
+            self._queued_frames = 0
+            self._prebuffering = True
+
+    def stop(self) -> None:
+        """Close the WASAPI stream and clear buffers."""
+        self.flush()
+        self._started = False
+        self._paused = False
+        if self._stream is not None:
+            with contextlib.suppress(Exception):
+                self._stream.stop()
+            with contextlib.suppress(Exception):
+                self._stream.close()
+            self._stream = None
+
+    def _target_prebuffer_frames(self) -> int:
+        total_ms = min(2000, self.buffer_ms + self.latency_offset_ms)
+        return int(self._sample_rate * (total_ms / 1000.0))
+
+    def _audio_callback(
+        self,
+        outdata: np.ndarray,
+        frames: int,
+        _time_info,
+        _status,
+    ) -> None:
+        with self._lock:
+            if self._paused:
+                outdata.fill(0.0)
+                return
+            if self._prebuffering:
+                if self._queued_frames < self._target_prebuffer_frames():
+                    outdata.fill(0.0)
+                    return
+                self._prebuffering = False
+
+            written = 0
+            gain = min(1.0, self._airplay_gain * self.master_volume)
+
+            if len(self._partial) > 0:
+                take = min(frames, len(self._partial))
+                outdata[:take] = self._partial[:take] * gain
+                self._partial = self._partial[take:]
+                self._queued_frames = max(0, self._queued_frames - take)
+                written += take
+
+            while written < frames and self._queue:
+                chunk = self._queue.popleft()
+                need = frames - written
+                if len(chunk) <= need:
+                    outdata[written : written + len(chunk)] = chunk * gain
+                    self._queued_frames = max(0, self._queued_frames - len(chunk))
+                    written += len(chunk)
+                else:
+                    outdata[written:frames] = chunk[:need] * gain
+                    self._partial = chunk[need:]
+                    self._queued_frames = max(0, self._queued_frames - need)
+                    written = frames
+
+            if written < frames:
+                outdata[written:frames].fill(0.0)
+                if self._queued_frames == 0:
+                    self._prebuffering = True

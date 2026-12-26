@@ -1,0 +1,50 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    name: Python ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Create virtual environment
+        run: python -m venv .venv
+      - name: Install project and test tools
+        run: .\.venv\Scripts\python.exe -m pip install -e ".[dev,build]"
+      - name: Check dependencies
+        run: .\.venv\Scripts\python.exe -m pip check
+      - name: Lint
+        run: .\.venv\Scripts\ruff.exe check src tests launcher.py
+      - name: Check formatting
+        run: .\.venv\Scripts\ruff.exe format --check src tests launcher.py
+      - name: Test without a physical audio device
+        run: .\.venv\Scripts\python.exe -m pytest -q -m "not hardware"
+      - name: Build wheel
+        run: .\.venv\Scripts\python.exe -m pip wheel --no-deps --wheel-dir dist .
+      - name: Build standalone Windows executable
+        if: matrix.python == '3.13'
+        run: .\build.ps1

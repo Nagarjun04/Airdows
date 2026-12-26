@@ -1,0 +1,18 @@
+# Security
+
+## Report a vulnerability
+
+Use [GitHub's private reporting form](https://github.com/Nagarjun04/Airdows/security/advisories/new). Include the affected version or commit, the Windows version, the impact, and the smallest safe reproduction you can provide. Please keep sensitive details out of public issues and pull requests.
+
+## Network access
+
+- Airdows listens on all IPv4 interfaces by default. The default control port is TCP 7000. Audio, events, and timing use additional TCP and UDP ports. Discovery uses local multicast DNS.
+- The default receiver does not require a PIN. Use it only on trusted networks. Quit the app before joining a public network. Hiding the window keeps the receiver active.
+- The Safari connectivity check is a plain HTTP reachability test on the control port. A successful check says nothing about who is allowed to play audio.
+- The optional firewall action requests elevation. It creates or replaces the `Airdows-TCP` and `Airdows-UDP` rules for the local subnet on the Windows Private profile. The standalone build scopes the rules to its executable. When running from Python, the rules can apply to other programs using the same interpreter. See [the exact rule definitions](src/airdows/windows/firewall.py).
+
+## Protect your data
+
+`%APPDATA%\Airdows\config.json` contains the receiver's private identity and pairing data. Never upload it. The speaker name may include the computer name and is visible on the network. You can change it with **Rename**.
+
+Logs in `%APPDATA%\Airdows\airdows.log` may identify devices and network addresses. Share only the few relevant lines after redacting names, addresses, and identifiers. Check screenshots for the same details. Avoid sharing raw packet captures, credentials, or audio.

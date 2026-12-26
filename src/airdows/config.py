@@ -1,0 +1,121 @@
+"""Persistent configuration management for Airdows."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def default_config_dir() -> Path:
+    """Return the per-user application data directory for Airdows."""
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return Path(appdata) / "Airdows"
+    return Path.home() / ".airdows"
+
+
+def default_speaker_name() -> str:
+    """Return a clean default AirPlay speaker name based on the PC hostname."""
+    host = socket.gethostname().strip() or "Windows PC"
+    if host.lower().endswith(".local"):
+        host = host[:-6]
+    return normalize_speaker_name(f"Airdows ({host})")
+
+
+def normalize_speaker_name(name: str) -> str:
+    # A DNS-SD label can contain 63 bytes, including RAOP's 12 hex digits + @.
+    name = " ".join(name.replace("\0", "").split())
+    return name.encode("utf-8")[:50].decode("utf-8", "ignore").strip(" .") or "Airdows"
+
+
+def _derive_device_id(seed_bytes: bytes) -> str:
+    digest = hashlib.sha256(b"airdows-mac:" + seed_bytes).digest()
+    raw = bytearray(digest[:6])
+    # Locally administered unicast MAC address.
+    raw[0] = (raw[0] & 0xFE) | 0x02
+    return ":".join(f"{b:02X}" for b in raw)
+
+
+@dataclass
+class AirdowsConfig:
+    """Runtime and persisted settings for the AirPlay audio receiver."""
+
+    speaker_name: str = field(default_factory=default_speaker_name)
+    port: int = 7000
+    bind_address: str = "0.0.0.0"
+    device_id: str = ""
+    pi_uuid: str = ""
+    identity_seed_hex: str = ""
+    credentials: dict[str, str] = field(default_factory=dict)
+    output_device: str | None = None
+    latency_offset_ms: int = 0
+    buffer_ms: int = 180
+    master_volume: float = 1.0
+    pin_code: str = "3939"
+    require_pin: bool = False
+    enable_ptp: bool = True
+    enable_raop: bool = True
+
+    def ensure_identity(self) -> Ed25519PrivateKey:
+        """Ensure an Ed25519 keypair, MAC device ID, and UUID exist; return private key."""
+        if not self.identity_seed_hex:
+            key = Ed25519PrivateKey.generate()
+            self.identity_seed_hex = key.private_bytes_raw().hex()
+        else:
+            key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(self.identity_seed_hex))
+
+        if not self.device_id:
+            self.device_id = _derive_device_id(bytes.fromhex(self.identity_seed_hex))
+        if not self.pi_uuid:
+            self.pi_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"airdows:{self.device_id}"))
+        self.speaker_name = normalize_speaker_name(self.speaker_name or default_speaker_name())
+        return key
+
+    def credential_map(self) -> dict[bytes, bytes]:
+        """Return stored controller LTPKs keyed by raw controller ID bytes."""
+        out: dict[bytes, bytes] = {}
+        for cid_hex, ltpk_hex in self.credentials.items():
+            try:
+                out[bytes.fromhex(cid_hex)] = bytes.fromhex(ltpk_hex)
+            except ValueError:
+                continue
+        return out
+
+    def add_credential(self, controller_id: bytes, ltpk: bytes) -> None:
+        """Record a paired controller Ed25519 public key."""
+        self.credentials[controller_id.hex()] = ltpk.hex()
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> AirdowsConfig:
+        """Load configuration from disk or initialize defaults."""
+        target = path or (default_config_dir() / "config.json")
+        if target.exists():
+            try:
+                raw = json.loads(target.read_text(encoding="utf-8"))
+                known = {f.name for f in cls.__dataclass_fields__.values()}
+                filtered = {k: v for k, v in raw.items() if k in known}
+                cfg = cls(**filtered)
+                cfg.ensure_identity()
+                return cfg
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                raise ValueError(f"Cannot read settings. Check {target}") from exc
+        cfg = cls()
+        cfg.ensure_identity()
+        return cfg
+
+    def save(self, path: Path | None = None) -> Path:
+        """Persist configuration atomically to disk."""
+        target = path or (default_config_dir() / "config.json")
+        self.ensure_identity()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        tmp.replace(target)
+        return target
