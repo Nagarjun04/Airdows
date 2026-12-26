@@ -16,4 +16,12 @@ The [MIT license](../LICENSE) covers the Airdows source. The Python package cont
 
 The app uses Windows APIs, Tk, and the installed Bonjour service when available. It does not bundle Apple's Bonjour installer. The test suite also uses [pyatv](https://github.com/postlund/pyatv) as an independent sender, srptools, pytest, and pytest-asyncio. Ruff checks the source. PyInstaller builds the standalone executable.
 
-A standalone build includes a Python runtime and third-party binaries such as FFmpeg and PortAudio. Their contents and licenses can vary with the installed packages. Before redistributing such a build, review the licenses, notices, and source requirements for the exact versions included. This overview is not a complete set of binary distribution notices.
+## Standalone Windows release
+
+The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.2.2/Airdows.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
+
+- [Notices and license texts](https://github.com/Nagarjun04/Airdows/releases/download/v0.2.2/THIRD-PARTY-NOTICES.txt)
+- [Corresponding build sources](https://github.com/Nagarjun04/Airdows/releases/download/v0.2.2/Airdows-0.2.2-build-sources.zip)
+- [Rebuild or replace a library](../packaging/README.md)
+
+Developer builds can include a different set of binaries. Check the notices and sources against the actual packages before redistributing a custom build.

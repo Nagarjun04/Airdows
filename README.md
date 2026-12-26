@@ -7,11 +7,20 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 [![Windows tests](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml/badge.svg)](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
 
-**[Install](#install-on-windows) · [Connect an iPhone](#connect-an-iphone) · [Troubleshoot](#troubleshooting) · [Contribute](CONTRIBUTING.md)**
+**[Download Airdows.exe for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe)** · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
 ## Install on Windows
 
-Use 64-bit Windows with [Python 3.13 or 3.12](https://www.python.org/downloads/windows/) including Tk and the Python launcher. The [first public release](https://github.com/Nagarjun04/Airdows/releases/tag/v0.2.2) includes the Python package and source code. You can also [build a standalone executable](#build-a-standalone-executable).
+1. Download [Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) on a Windows x64 PC. Python and the audio libraries are included.
+2. Save it in a folder you want to keep. Double-click **Airdows.exe** and wait for **Ready**. No installer or separate Bonjour setup is needed.
+3. To update, choose **Quit** from the tray, replace the executable in the same folder, and open it again. Your speaker name and settings are stored separately.
+
+The executable is unsigned. Windows may display a publisher warning. You can verify the file by running `Get-FileHash .\Airdows.exe -Algorithm SHA256` in its folder and comparing the result with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt).
+
+<details>
+<summary>Optional installation with Python</summary>
+
+Use 64-bit [Python 3.13 or 3.12](https://www.python.org/downloads/windows/) with Tk and the Python launcher.
 
 Open PowerShell and run these commands with Python 3.13. If you have Python 3.12, change `-3.13` to `-3.12`.
 
@@ -23,6 +32,8 @@ py -3.13 -m venv "$app"
 ```
 
 To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\airdows.exe`. You can pin this launcher to Start. Leave its folder in place.
+
+</details>
 
 ## Connect an iPhone
 
@@ -67,7 +78,7 @@ py -3.13 -m venv .venv
 .\build.ps1
 ```
 
-The unsigned build is in `dist\Airdows.exe`. You can run it without Python. Quit any running copy before replacing it. To work on the code or run the test suite, follow [CONTRIBUTING.md](CONTRIBUTING.md).
+The unsigned developer build is in `dist\Airdows.exe`. You can run it without Python. Quit any running copy before replacing it. The public download uses a smaller, audio-only FFmpeg build. Follow the [release build guide](packaging/README.md) to reproduce that version or [CONTRIBUTING.md](CONTRIBUTING.md) to run the tests.
 
 ## Contribute
 
@@ -76,5 +87,7 @@ Reports from different Windows audio devices and iOS versions are especially use
 ## License and credits
 
 Airdows is free and open source under the [MIT License](LICENSE). Thanks to the projects behind [PyAV](https://pyav.org/), [python-sounddevice](https://python-sounddevice.readthedocs.io/), [Zeroconf](https://github.com/python-zeroconf/python-zeroconf), [pylibairplay](https://github.com/feedthedogs/pylibairplay), and [pyatv](https://github.com/postlund/pyatv). [Dependency notes](docs/dependencies.md) cover the other libraries and their licenses.
+
+The Windows executable uses FFmpeg under the LGPL v2.1 or later. The [release assets](https://github.com/Nagarjun04/Airdows/releases/latest) include the matching build sources and [third-party notices](https://github.com/Nagarjun04/Airdows/releases/latest/download/THIRD-PARTY-NOTICES.txt).
 
 Airdows is an independent project. AirPlay is a trademark of Apple Inc. Apple and Spotify do not sponsor or endorse this project.
