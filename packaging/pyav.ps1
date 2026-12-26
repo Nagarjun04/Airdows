@@ -6,7 +6,10 @@ Invoke-WebRequest $url -OutFile av-19.1.0.tar.gz
 if ((Get-FileHash av-19.1.0.tar.gz).Hash -ne 'ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8') {
     throw 'Unexpected PyAV archive'
 }
-$sdk = (Resolve-Path sdk).Path
+$sdk = (Resolve-Path sdk).Path.Replace('\', '/')
+if (!(Test-Path "$sdk/lib/avcodec.lib") -or !(Test-Path "$sdk/include/libavcodec/avcodec.h")) {
+    throw 'Missing Windows FFmpeg headers or import libraries'
+}
 $env:INCLUDE = "$sdk\include;$env:INCLUDE"
 $env:LIB = "$sdk\lib;$env:LIB"
 # Pass the SDK path directly to setuptools, including during metadata generation.
