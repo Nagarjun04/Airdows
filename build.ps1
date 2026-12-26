@@ -1,3 +1,5 @@
+param([switch]$Release)
+
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
@@ -10,9 +12,18 @@ if (Test-Path -LiteralPath $condaBin) {
 New-Item -ItemType Directory -Force -Path build | Out-Null
 & $python -c "from airdows.windows.tray import render_tray_icon; render_tray_icon(size=256).save('build/Airdows.ico',sizes=[(n,n) for n in (16,24,32,48,64,128,256)])"
 if ($LASTEXITCODE) { throw 'Unable to build icon. Install the project with its build dependencies.' }
+$options = @()
+if ($Release) {
+    $options = @(
+        '--additional-hooks-dir', "$PSScriptRoot\packaging\hooks",
+        '--add-data', "$PSScriptRoot\dist\THIRD-PARTY-NOTICES.txt:.",
+        '--add-binary', "$PSScriptRoot\build\media\sdk\bin\*.dll:.",
+        '--version-file', "$PSScriptRoot\build\version.txt"
+    )
+}
 & $python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name Airdows --paths "$PSScriptRoot\src" `
     --specpath build --icon "$PSScriptRoot\build\Airdows.ico" --hidden-import pystray._win32 `
     --hidden-import PIL.IcoImagePlugin --collect-submodules zeroconf --exclude-module pytest `
-    --exclude-module pyatv --exclude-module numpy.testing "$PSScriptRoot\launcher.py"
+    --exclude-module pyatv --exclude-module numpy.testing @options "$PSScriptRoot\launcher.py"
 if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
 Write-Output "Built $PSScriptRoot\dist\Airdows.exe"
