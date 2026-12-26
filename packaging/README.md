@@ -6,7 +6,8 @@ The public build is a 64-bit PyInstaller executable with a Python runtime, Tk, t
 
 1. On your fork's main branch, run **Actions → Audio libraries → Run workflow**. The Ubuntu job compiles the seven shared FFmpeg libraries. The Windows job builds the PyAV wheel from source against that SDK.
 2. Copy the numeric run ID from the completed run URL. Within five days, run **Standalone Windows build** with that ID. The workflow retrieves the two artifacts from the same repository, creates the executable, checks the audio pipeline and tests startup with a system-only PATH.
-3. Download the **Airdows-Windows-x64** artifact. Verify the hashes in `SHA256SUMS-Windows.txt` before publishing the files. The workflows have read-only repository access and do not publish a release.
+3. Download the **Airdows-Windows-x64** artifact. Verify the ZIP digest from the workflow, then the file hashes in `SHA256SUMS-Windows.txt`. Test the executable on a Windows PC. Both build workflows use read-only repository access.
+4. To add the verified files to an existing public release, run **Publish verified Windows files** on main. Supply the standalone build run ID, the release tag, and the SHA-256 of the artifact ZIP. This separate workflow has write access. It checks the build provenance, refuses to overwrite mismatched files, and downloads the public assets again to verify their contents.
 
 ## Build locally or substitute a library
 

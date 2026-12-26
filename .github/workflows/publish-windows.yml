@@ -1,0 +1,82 @@
+name: Publish verified Windows files
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful Standalone Windows build run ID on main
+        type: string
+        required: true
+      tag:
+        description: Existing public release tag, such as v0.2.2
+        type: string
+        required: true
+      artifact_sha256:
+        description: SHA-256 of the tested Airdows-Windows-x64 artifact ZIP
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      REPO: ${{ github.repository }}
+      BUILD_RUN: ${{ inputs.build_run }}
+      TAG: ${{ inputs.tag }}
+      DIGEST: ${{ inputs.artifact_sha256 }}
+    steps:
+      # No checkout and no code execution from the downloaded archive.
+      - name: Validate build, target release and files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN" > run.json
+          jq -e '.path == ".github/workflows/standalone.yml" and .head_branch == "main" and
+              .conclusion == "success" and .event == "workflow_dispatch"' run.json
+          gh api "repos/$REPO/releases/tags/$TAG" > release.json
+          jq -e '.draft == false and .immutable == false' release.json
+          gh api "repos/$REPO/actions/runs/$BUILD_RUN/artifacts" > artifacts.json
+          id=$(jq -er --arg digest "sha256:$DIGEST" '.artifacts[] |
+              select(.name == "Airdows-Windows-x64" and .digest == $digest and .expired == false) | .id' artifacts.json)
+          gh api "repos/$REPO/actions/artifacts/$id/zip" > bundle.zip
+          echo "$DIGEST  bundle.zip" | sha256sum -c -
+          mkdir files
+          for file in Airdows.exe "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt; do
+            unzip -p bundle.zip "$file" > "files/$file"
+            test -s "files/$file"
+          done
+          cd files
+          sha256sum Airdows.exe THIRD-PARTY-NOTICES.txt "Airdows-${TAG#v}-build-sources.zip" > ../expected
+          diff ../expected <(tr -d '\r' < SHA256SUMS-Windows.txt)
+      - name: Add files without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt Airdows.exe; do
+            hash=$(sha256sum "files/$file" | cut -d' ' -f1)
+            existing=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' release.json)
+            if [[ -n "$existing" ]]; then
+              test "$existing" = "sha256:$hash"
+            else
+              gh release upload "$TAG" "files/$file" --repo "$REPO"
+            fi
+          done
+      - name: Verify public downloads without credentials
+        run: |
+          set -euo pipefail
+          for path in files/*; do
+            name=$(basename "$path")
+            curl --retry 4 --retry-all-errors -fsSL "https://github.com/$REPO/releases/download/$TAG/$name" -o downloaded
+            cmp "$path" downloaded
+            echo "Verified $name"
+          done
