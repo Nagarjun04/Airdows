@@ -16,7 +16,7 @@ function Invoke-SetupTest([string]$Exe, [string]$Arguments) {
     if ($p.ExitCode -ne 0) { throw "$Exe failed with exit code $($p.ExitCode)" }
 }
 function Get-AirdowsStartup {
-    Get-ItemPropertyValue $runKey -Name Airdows -ErrorAction SilentlyContinue
+    (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Airdows
 }
 if ((Test-Path $key) -or (Test-Path $dir) -or (Get-AirdowsStartup)) { throw 'Expected a clean profile' }
 $quiet = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
