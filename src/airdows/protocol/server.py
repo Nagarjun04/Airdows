@@ -210,7 +210,7 @@ class AirPlayServer:
             bind=self.config.bind_address,
             local_ip=local_ip,
             peer_ip=peer_ip,
-            ptp_active=bool(self._ptp and self._ptp.active),
+            ptp=self._ptp if self._ptp and self._ptp.active else None,
         )
         parser = RtspMessageParser()
         secure = None

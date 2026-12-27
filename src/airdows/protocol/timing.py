@@ -6,10 +6,45 @@ import asyncio
 import logging
 import struct
 import time
+from collections import deque
+from dataclasses import dataclass
 
 log = logging.getLogger("airdows.protocol.timing")
 
 _NTP_EPOCH_OFFSET = 2208988800
+_NS = 1_000_000_000
+_MASK64 = (1 << 64) - 1
+
+
+def _ntp_ns(stamp: int) -> int:
+    return (stamp * _NS) >> 32
+
+
+@dataclass(frozen=True)
+class _Measurement:
+    local_ns: int
+    offset_ns: int
+    delay_ns: int
+
+
+class _ClockFilter:
+    """Publish an immutable sample for the audio thread, ignoring late Wi-Fi packets."""
+
+    def __init__(self) -> None:
+        self._samples: deque[_Measurement] = deque(maxlen=32)
+        self._best: _Measurement | None = None
+
+    def observe(self, local_ns: int, offset_ns: int, delay_ns: int) -> None:
+        self._samples.append(_Measurement(local_ns, offset_ns, delay_ns))
+        while local_ns - self._samples[0].local_ns > 6 * _NS:
+            self._samples.popleft()
+        self._best = min(self._samples, key=lambda s: s.delay_ns)
+
+    def offset(self, now_ns: int) -> int | None:
+        sample = self._best
+        if sample and 0 <= now_ns - sample.local_ns < 10 * _NS:
+            return sample.offset_ns
+        return None
 
 
 def _now_ntp_parts() -> tuple[int, int]:
@@ -20,7 +55,8 @@ def _now_ntp_parts() -> tuple[int, int]:
 
 
 class _NtpProtocol(asyncio.DatagramProtocol):
-    def __init__(self) -> None:
+    def __init__(self, service: NtpTimingServer) -> None:
+        self.service = service
         self.transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
@@ -28,6 +64,9 @@ class _NtpProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         if self.transport is None:
+            return
+        if len(data) >= 32 and data[1] == 0xD3:
+            self.service.receive_reply(data, addr, time.monotonic_ns())
             return
         # AirPlay custom 32-byte timing request (byte 1 == 0xD2).
         if len(data) >= 32 and data[1] == 0xD2:
@@ -51,10 +90,14 @@ class NtpTimingServer:
         self.port = 0
         self._transport: asyncio.DatagramTransport | None = None
         self._probe_task: asyncio.Task[None] | None = None
+        self._pending: tuple[tuple[str, int], bytes, int] | None = None
+        self.clock = _ClockFilter()
 
     async def start(self) -> int:
         loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(_NtpProtocol, local_addr=(self.bind, 0))
+        transport, _ = await loop.create_datagram_endpoint(
+            lambda: _NtpProtocol(self), local_addr=(self.bind, 0)
+        )
         self._transport = transport  # type: ignore[assignment]
         self.port = self._transport.get_extra_info("sockname")[1]
         return self.port
@@ -73,12 +116,26 @@ class NtpTimingServer:
                     pkt[0:4] = b"\x80\xd2\x00\x07"
                     secs, frac = _now_ntp_parts()
                     struct.pack_into(">II", pkt, 24, secs, frac)
-                    self._transport.sendto(bytes(pkt), (host, peer_port))
+                    peer = (host, peer_port)
+                    self._pending = (peer, bytes(pkt[24:]), time.monotonic_ns())
+                    self._transport.sendto(bytes(pkt), peer)
                 except OSError:
                     return
                 await asyncio.sleep(3.0)
 
         self._probe_task = asyncio.create_task(_loop())
+
+    def receive_reply(self, data: bytes, addr: tuple[str, int], now_ns: int) -> None:
+        if not self._pending or (addr, data[8:16]) != self._pending[:2]:
+            return
+        sent = self._pending[2]
+        self._pending = None
+        rx, tx = struct.unpack_from(">QQ", data, 16)
+        rx_ns, tx_ns = _ntp_ns(rx), _ntp_ns(tx)
+        delay = (now_ns - sent) - (tx_ns - rx_ns)
+        if rx and tx >= rx and 0 <= delay <= _NS // 4:
+            # Compare midpoints so changes to Windows wall time cannot move playback.
+            self.clock.observe(now_ns, (rx_ns + tx_ns - sent - now_ns) // 2, delay)
 
     async def stop(self) -> None:
         if self._probe_task is not None:
@@ -116,7 +173,8 @@ class PtpClockService:
         self._transports: list[asyncio.DatagramTransport] = []
         self.active = False
         self.master_offset_ns: int = 0
-        self._last_sync_local_ns: dict[int, int] = {}
+        self._last_sync_local_ns: dict[tuple[str, int, int], tuple[int, int]] = {}
+        self._clocks: dict[tuple[str, int], _ClockFilter] = {}
 
     async def start(self) -> bool:
         """Bind PTP UDP ports 319 and 320; returns False gracefully if unavailable."""
@@ -142,19 +200,99 @@ class PtpClockService:
 
     def handle_packet(self, port: int, msg_type: int, seq_id: int, data: bytes, peer_ip: str) -> None:
         """Track master clock offset from PTP Sync/Follow_Up frames."""
+        if len(data) < 44 or msg_type not in (self.MSG_SYNC, self.MSG_FOLLOW_UP):
+            return
         now_ns = time.monotonic_ns()
-        if msg_type == self.MSG_SYNC and len(data) >= 44:
-            self._last_sync_local_ns[seq_id] = now_ns
-        elif msg_type == self.MSG_FOLLOW_UP and len(data) >= 44:
-            sec_hi, sec_lo, nsec = struct.unpack_from(">HII", data, 34)
-            master_ns = ((sec_hi << 32) | sec_lo) * 1_000_000_000 + nsec
-            local_ns = self._last_sync_local_ns.pop(seq_id, now_ns)
-            self.master_offset_ns = master_ns - local_ns
-        elif msg_type in (self.MSG_ANNOUNCE, self.MSG_SIGNALING):
-            log.debug("PTP msg type=0x%02x seq=%d from %s on port %d", msg_type, seq_id, peer_ip, port)
+        identity = int.from_bytes(data[20:28], "big")
+        key = (peer_ip, identity, seq_id)
+        correction = int.from_bytes(data[8:16], "big", signed=True) >> 16
+        secs = int.from_bytes(data[34:40], "big")
+        nanos = int.from_bytes(data[40:44], "big")
+        local_ns = now_ns
+        if msg_type == self.MSG_SYNC:
+            if port != 319:
+                return
+            if data[6] & 2 or not (secs or nanos):
+                if len(self._last_sync_local_ns) >= 128:
+                    self._last_sync_local_ns.pop(next(iter(self._last_sync_local_ns)))
+                self._last_sync_local_ns[key] = (now_ns, correction)
+                return
+        else:
+            sync = self._last_sync_local_ns.pop(key, None)
+            if port != 320 or not sync or now_ns - sync[0] > _NS:
+                return
+            local_ns, sync_correction = sync
+            correction += sync_correction
+        if nanos >= _NS or not (secs or nanos):
+            return
+        offset = secs * _NS + nanos + correction - local_ns
+        self.master_offset_ns = offset
+        source = (peer_ip, identity)
+        if source not in self._clocks:
+            if len(self._clocks) >= 32:
+                self._clocks.pop(next(iter(self._clocks)))
+            self._clocks[source] = _ClockFilter()
+        # With one-way Sync, the largest master-minus-local offset has least transit delay.
+        self._clocks[source].observe(local_ns, offset, -offset)
+
+    def offset(self, peer: str, identity: int, now_ns: int) -> int | None:
+        clock = self._clocks.get((peer, identity))
+        return clock.offset(now_ns) if clock else None
 
     async def stop(self) -> None:
         for tr in self._transports:
             tr.close()
         self._transports.clear()
+        self._last_sync_local_ns.clear()
+        self._clocks.clear()
         self.active = False
+
+
+class PlaybackClock:
+    """Translate a stream's 32-bit RTP sample times to local monotonic deadlines."""
+
+    def __init__(self, rate: int, peer: str, service: PtpClockService | NtpTimingServer):
+        self.rate = rate
+        self.peer = peer
+        self.service = service
+        self._timeline: int | None = None
+        self.anchor: tuple[int, int, int] | None = None
+
+    def set_rate_anchor(self, body: dict) -> None:
+        self.anchor = None
+        if not isinstance(self.service, PtpClockService):
+            return
+        try:
+            seconds = int(body["networkTimeSecs"])
+            fraction = int(body["networkTimeFrac"]) & _MASK64
+            timeline = int(body.get("networkTimeTimelineID", self._timeline)) & _MASK64
+            rtp = int(body["rtpTime"]) & 0xFFFFFFFF
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return
+        self._timeline = timeline
+        self.anchor = (rtp, seconds * _NS + ((fraction * _NS) >> 64), timeline)
+
+    def receive_sync(self, data: bytes) -> None:
+        if len(data) < 20:
+            return
+        kind = data[1] & 0x7F
+        # The first timestamp already accounts for the sender's playback latency.
+        rtp, stamp = struct.unpack_from(">IQ", data, 4)
+        if kind == 0x57 and len(data) >= 28 and isinstance(self.service, PtpClockService):
+            self.anchor = (rtp, stamp, int.from_bytes(data[20:28], "big"))
+        elif kind == 0x54 and isinstance(self.service, NtpTimingServer):
+            self.anchor = (rtp, _ntp_ns(stamp), 0)
+
+    def deadline_ns(self, timestamp: int, now_ns: int) -> int | None:
+        anchor = self.anchor
+        if anchor is None:
+            return None
+        rtp, network_ns, identity = anchor
+        if isinstance(self.service, PtpClockService):
+            offset = self.service.offset(self.peer, identity, now_ns)
+        else:
+            offset = self.service.clock.offset(now_ns)
+        if offset is None:
+            return None
+        delta = ((timestamp - rtp + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+        return network_ns - offset + delta * _NS // self.rate

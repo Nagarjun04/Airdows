@@ -103,7 +103,10 @@ class AirdowsEngine:
             pcm = self._decoder.decode(pkt.payload)
             self._packets += 1
             if pcm.size > 0:
-                self.player.enqueue(pcm)
+                if cfg.clock:
+                    self.player.enqueue(pcm, pkt.timestamp, cfg.clock)
+                else:
+                    self.player.enqueue(pcm)
                 if not self._decoded:
                     log.info("Decoded %s audio and queued it for Windows playback", cfg.codec.name)
                     self._decoded = True
@@ -130,6 +133,8 @@ class AirdowsEngine:
         with self._decoder_lock:
             self.player.flush()
             if self._decoder and self._active_cfg:
+                if self._active_cfg.clock:
+                    self._active_cfg.clock.anchor = None
                 self._decoder = AudioDecoder(self._active_cfg, self._decoder.target_sample_rate)
 
     def _on_rate(self, playing: bool) -> None:

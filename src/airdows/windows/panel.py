@@ -51,6 +51,11 @@ class ReceiverPanel:
         self.output = self.button(self.row(12), "", self.select_output)
         self.output.configure(anchor="w", wraplength=self.width - 32)
         self.output.pack(fill="x")
+        sync_row = self.row(6)
+        self.timing = self.text(sync_row, "", 10, color=MUTED)
+        self.timing.pack(side="left")
+        self.delay = self.button(sync_row, "", self.adjust_delay, link=True)
+        self.delay.pack(side="right")
         self.text(self.row(20), "Connect your iPhone", 11, True).pack(anchor="w")
         for n, step in enumerate(
             (
@@ -149,6 +154,29 @@ class ReceiverPanel:
         self.track.configure(text=text[:100])
         device = self.app.config.output_device or "Windows default"
         self.output.configure(text=f"Output   ·   {device}   ▾")
+        self.refresh_sync()
+
+    def refresh_sync(self):
+        self.sync_state = (self.app.engine.player.sync_active, self.app.config.latency_offset_ms)
+        active, offset = self.sync_state
+        self.timing.configure(text="Sender clock active" if active else "Speaker timing")
+        self.delay.configure(text=f"Sync offset   ·   {offset} ms")
+
+    def adjust_delay(self):
+        self.show()
+        value = simpledialog.askinteger(
+            "Sync offset",
+            "Delay this speaker by 0 to 1500 milliseconds.\n"
+            "If you hear an echo, add 5 ms at a time on the PC\n"
+            "you hear first. Set 0 to reset.",
+            parent=self.root,
+            initialvalue=self.app.config.latency_offset_ms,
+            minvalue=0,
+            maxvalue=1500,
+        )
+        if value is not None:
+            self.app.engine.set_latency_offset(value)
+            self.app._refresh()
 
     def network_status(self, public):
         self.public = public

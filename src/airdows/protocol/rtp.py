@@ -222,6 +222,7 @@ class RealtimeAudioUdpServer:
         bind: str = "0.0.0.0",
         peer_ip: str | None = None,
         peer_control_port: int = 0,
+        on_sync: Callable[[bytes], None] | None = None,
     ) -> None:
         self.decryptor = decryptor
         self.on_packet = on_packet
@@ -230,6 +231,7 @@ class RealtimeAudioUdpServer:
         self.control_port = 0
         self.peer_ip = peer_ip
         self.peer_control_port = peer_control_port
+        self.on_sync = on_sync
         self._expected: int | None = None
         self._data_transport: asyncio.DatagramTransport | None = None
         self._ctrl_transport: asyncio.DatagramTransport | None = None
@@ -277,6 +279,11 @@ class RealtimeAudioUdpServer:
         self._process_datagram(data)
 
     def _on_control_datagram(self, data: bytes, _addr: tuple[str, int]) -> None:
+        if self.peer_ip and _addr[0] != self.peer_ip:
+            return
+        if len(data) >= 20 and (data[1] & 0x7F) in (0x54, 0x57) and self.on_sync:
+            self.on_sync(data)
+            return
         # Handle retransmitted audio packet wrapped inside an AirPlay control packet (PT=0x56).
         if len(data) > 16 and (data[1] & 0x7F) == 0x56:
             self._on_audio_datagram(data[4:], _addr)

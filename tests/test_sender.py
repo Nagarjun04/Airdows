@@ -28,7 +28,7 @@ async def test_pyatv_audio(tmp_path, legacy):
     with (
         patch("airdows.discovery.AirPlayAdvertiser.start"),
         patch.object(engine.player, "start", return_value=44100),
-        patch.object(engine.player, "enqueue", side_effect=chunks.append),
+        patch.object(engine.player, "enqueue", side_effect=lambda pcm, *_timing: chunks.append(pcm)),
     ):
         port = await engine.start()
         try:

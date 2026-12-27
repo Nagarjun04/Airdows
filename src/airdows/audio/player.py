@@ -5,11 +5,14 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
 import sounddevice as sd
+
+from ..protocol.timing import PlaybackClock, PtpClockService
 
 log = logging.getLogger("airdows.audio.player")
 
@@ -118,6 +121,14 @@ def airplay_db_to_gain(volume_db: float) -> float:
     return float(10.0 ** (volume_db / 20.0))
 
 
+@dataclass(slots=True)
+class _Block:
+    pcm: np.ndarray
+    timestamp: int
+    clock: PlaybackClock | None
+    pos: int = 0
+
+
 class AudioPlayer:
     """Low-latency thread-safe ring-buffered audio output for Windows WASAPI."""
 
@@ -134,9 +145,13 @@ class AudioPlayer:
         self.master_volume = max(0.0, min(1.0, master_volume))
 
         self._lock = threading.Lock()
-        self._queue: deque[np.ndarray] = deque()
+        self._queue: deque[_Block] = deque()
         self._queued_frames = 0
-        self._partial = np.empty((0, 2), dtype=np.float32)
+        self._nudge = 0
+        self._first_audio_ns = 0
+        self._filtered_error = 0.0
+        self._output_latency = 0.0
+        self.sync_active = False
         self._stream: sd.OutputStream | None = None
         self._sample_rate = 44100
         self._airplay_gain = 1.0
@@ -158,8 +173,10 @@ class AudioPlayer:
 
     def set_latency_offset_ms(self, offset_ms: int) -> None:
         with self._lock:
-            self.latency_offset_ms = min(1500, max(0, offset_ms))
-            self._prebuffering = True
+            offset_ms = min(1500, max(0, offset_ms))
+            if not self._prebuffering:
+                self._nudge += round((offset_ms - self.latency_offset_ms) * self._sample_rate / 1000)
+            self.latency_offset_ms = offset_ms
 
     def set_paused(self, paused: bool) -> None:
         with self._lock:
@@ -198,6 +215,8 @@ class AudioPlayer:
                 )
                 stream.start()
                 self._stream = stream
+                latency = getattr(stream, "latency", 0)
+                self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
                 self._sample_rate = int(candidate_rate)
                 self._started = True
                 self._prebuffering = True
@@ -232,24 +251,28 @@ class AudioPlayer:
         _, rate = resolve_output_device(device_name)
         return rate
 
-    def enqueue(self, pcm: np.ndarray) -> None:
+    def enqueue(self, pcm: np.ndarray, timestamp: int = 0, clock: PlaybackClock | None = None) -> None:
         """Queue decoded float32 stereo PCM frames for playback."""
         if pcm.size == 0:
             return
-        max_frames = int(self._sample_rate * 2.5)
+        max_frames = int(self._sample_rate * (2.5 + self.latency_offset_ms / 1000))
         with self._lock:
-            self._queue.append(pcm)
+            if not self._queue:
+                self._first_audio_ns = time.monotonic_ns()
+            self._queue.append(_Block(pcm, timestamp, clock))
             self._queued_frames += len(pcm)
             # Prevent runaway latency buildup on clock drift.
             while self._queued_frames > max_frames and len(self._queue) > 1:
                 dropped = self._queue.popleft()
-                self._queued_frames -= len(dropped)
+                self._queued_frames -= len(dropped.pcm) - dropped.pos
 
     def flush(self) -> None:
         """Drop all queued audio immediately (e.g., on seek or track skip)."""
         with self._lock:
             self._queue.clear()
-            self._partial = np.empty((0, 2), dtype=np.float32)
+            self._nudge = 0
+            self._filtered_error = 0.0
+            self.sync_active = False
             self._queued_frames = 0
             self._prebuffering = True
 
@@ -269,47 +292,113 @@ class AudioPlayer:
         total_ms = min(2000, self.buffer_ms + self.latency_offset_ms)
         return int(self._sample_rate * (total_ms / 1000.0))
 
-    def _audio_callback(
-        self,
-        outdata: np.ndarray,
-        frames: int,
-        _time_info,
-        _status,
-    ) -> None:
+    def _read(self, count: int, output: np.ndarray | None = None) -> int:
+        """Consume frames from the queue. No output means discard late samples."""
+        read = 0
+        while read < count and self._queue:
+            head = self._queue[0]
+            take = min(count - read, len(head.pcm) - head.pos)
+            if output is not None:
+                output[read : read + take] = head.pcm[head.pos : head.pos + take]
+            head.pos += take
+            read += take
+            self._queued_frames -= take
+            if head.pos == len(head.pcm):
+                self._queue.popleft()
+        return read
+
+    def _timing_error(self, now_ns: int, time_info) -> int | None:
+        """Positive means the first sample is early. Compare at the DAC, not callback entry."""
+        head = self._queue[0]
+        if not head.clock:
+            return None
+        deadline = head.clock.deadline_ns(head.timestamp, now_ns)
+        if deadline is None:
+            return None
+        latency = self._output_latency
+        if time_info is not None:
+            reported = time_info.outputBufferDacTime - time_info.currentTime
+            if 0 < reported < 1:
+                latency = reported
+        seconds = (deadline - now_ns) / 1e9 + self.latency_offset_ms / 1000 - latency
+        if abs(seconds) > 8:
+            # Incompatible timebase or a seek without a replacement anchor.
+            return None
+        return round(seconds * self._sample_rate) + head.pos
+
+    def _audio_callback(self, outdata: np.ndarray, frames: int, _time_info, _status) -> None:
+        now = time.monotonic_ns()
+        outdata.fill(0.0)
         with self._lock:
-            if self._paused:
-                outdata.fill(0.0)
-                return
-            if self._prebuffering:
-                if self._queued_frames < self._target_prebuffer_frames():
-                    outdata.fill(0.0)
-                    return
-                self._prebuffering = False
-
-            written = 0
-            gain = min(1.0, self._airplay_gain * self.master_volume)
-
-            if len(self._partial) > 0:
-                take = min(frames, len(self._partial))
-                outdata[:take] = self._partial[:take] * gain
-                self._partial = self._partial[take:]
-                self._queued_frames = max(0, self._queued_frames - take)
-                written += take
-
-            while written < frames and self._queue:
-                chunk = self._queue.popleft()
-                need = frames - written
-                if len(chunk) <= need:
-                    outdata[written : written + len(chunk)] = chunk * gain
-                    self._queued_frames = max(0, self._queued_frames - len(chunk))
-                    written += len(chunk)
-                else:
-                    outdata[written:frames] = chunk[:need] * gain
-                    self._partial = chunk[need:]
-                    self._queued_frames = max(0, self._queued_frames - need)
-                    written = frames
-
-            if written < frames:
-                outdata[written:frames].fill(0.0)
-                if self._queued_frames == 0:
+            if self._paused or not self._queue:
+                if not self._queue:
                     self._prebuffering = True
+                    self.sync_active = False
+                return
+
+            error = self._timing_error(now, _time_info)
+            locked = error is not None
+            acquiring = locked and not self.sync_active
+            self.sync_active = locked
+            slew = 0
+            if error is None:
+                if self._prebuffering:
+                    if self._queued_frames < self._target_prebuffer_frames():
+                        return
+                    clock = self._queue[0].clock
+                    # Buffered audio can arrive in a burst before SETRATEANCHORTIME.
+                    if (
+                        clock
+                        and isinstance(clock.service, PtpClockService)
+                        and now - self._first_audio_ns < 500_000_000
+                    ):
+                        return
+                error = self._nudge
+                self._nudge = 0
+            else:
+                manual = self._nudge != 0
+                self._nudge = 0
+                if self._prebuffering or acquiring or manual or abs(error) > self._sample_rate * 0.025:
+                    self._filtered_error = 0.0
+                else:
+                    # Filter callback jitter. Correct sustained device drift by a
+                    # single interpolated frame per block, without gaps or clicks.
+                    self._filtered_error += 0.08 * (error - self._filtered_error)
+                    if abs(self._filtered_error) > self._sample_rate * 0.002:
+                        slew = 1 if self._filtered_error > 0 else -1
+                    error = 0
+
+            if error < 0:
+                skipped = self._read(-error)
+                if not self._queue:
+                    self._prebuffering = True
+                    if not locked:
+                        self._nudge = error + skipped
+                    return
+            elif error >= frames:
+                if locked:
+                    # Keep scheduling to the exact frame until the deadline
+                    # lands inside this callback, even during live adjustments.
+                    self._prebuffering = True
+                else:
+                    self._nudge = error - frames
+                return
+
+            self._prebuffering = False
+            start = max(0, error)
+            count = frames - start
+            target = outdata[start:]
+            if slew and count > 2 and self._queued_frames >= count - slew:
+                # Stretch or compress one frame over a short crossfade.
+                source = np.empty((count - slew, 2), dtype=np.float32)
+                self._read(len(source), source)
+                if slew > 0:
+                    target[0], target[-1] = source[0], source[-1]
+                    mix = np.arange(1, count - 1, dtype=np.float32)[:, None] / (count - 1)
+                    target[1:-1] = source[1:] * (1 - mix) + source[:-1] * mix
+                else:
+                    mix = np.arange(count, dtype=np.float32)[:, None] / (count - 1)
+                    target[:] = source[:-1] * (1 - mix) + source[1:] * mix
+            elif self._read(count, target) < count:
+                self._prebuffering = True
+            target *= min(1.0, self._airplay_gain * self.master_volume)

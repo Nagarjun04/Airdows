@@ -114,7 +114,7 @@ def test_tray_menu_binds_each_item_without_three_arg_actions():
             app._build_latency_menu().items[2](None)
             assert app._queue.get_nowait() == (app.switch_device, ("Speaker",))
             assert app._queue.get_nowait() == (app.switch_device, ("Headphones",))
-            assert app._queue.get_nowait() == (app.engine.set_latency_offset, (100,))
+            assert app._queue.get_nowait() == (app.engine.set_latency_offset, (10,))
     finally:
         app._loop.close()
 

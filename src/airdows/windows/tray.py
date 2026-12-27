@@ -94,6 +94,8 @@ class AirdowsTrayApp:
             self._address = self.engine.server.address
             self._refresh()
             self.check_network()
+        if self._panel.sync_state != (self.engine.player.sync_active, self.config.latency_offset_ms):
+            self._panel.refresh_sync()
         self._panel.root.after(100, self._tick)
 
     def _on_status_change(self, _status: ReceiverStatus):
@@ -148,8 +150,10 @@ class AirdowsTrayApp:
                     checked=lambda _, v=ms: self.config.latency_offset_ms == v,
                     radio=True,
                 )
-                for ms in (0, 50, 100, 150, 250)
-            ]
+                for ms in (0, 5, 10, 15, 20, 30, 50, 100, 150, 250)
+            ],
+            Menu.SEPARATOR,
+            MenuItem("Custom delay…", lambda: self._post(self._panel.adjust_delay)),
         )
 
     def switch_device(self, name):

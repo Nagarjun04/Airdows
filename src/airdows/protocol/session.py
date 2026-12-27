@@ -34,7 +34,7 @@ from .rtp import (
     StreamCipherMode,
 )
 from .rtsp import RtspRequest, RtspResponse, TrackMetadata, parse_dmap_metadata
-from .timing import NtpTimingServer
+from .timing import NtpTimingServer, PlaybackClock, PtpClockService
 
 log = logging.getLogger("airdows.protocol.session")
 
@@ -64,6 +64,7 @@ class AudioStreamConfig:
     fmtp: list[int] = field(default_factory=list)
     asc: bytes = b""
     stream_type: int = STREAM_TYPE_REALTIME
+    clock: PlaybackClock | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -138,7 +139,7 @@ class AirPlayControlSession:
         bind: str = "0.0.0.0",
         local_ip: str = "127.0.0.1",
         peer_ip: str = "127.0.0.1",
-        ptp_active: bool = False,
+        ptp: PtpClockService | None = None,
     ) -> None:
         self.identity = identity
         self.device_id = device_id
@@ -151,7 +152,8 @@ class AirPlayControlSession:
         self.bind = bind
         self.local_ip = local_ip
         self.peer_ip = peer_ip
-        self.ptp_active = ptp_active
+        self._ptp = ptp
+        self._clock_service: PtpClockService | NtpTimingServer | None = None
 
         self.secure: SecureChannel | None = None
         self.pairing_secret: bytes | None = None
@@ -244,8 +246,12 @@ class AirPlayControlSession:
             if not isinstance(body, dict):
                 return RtspResponse(400, "Bad Request")
             if method == "SETRATEANCHORTIME":
-                if self.has_audio:
-                    self.callbacks.on_rate(float(body.get("rate", 1)) > 0)
+                if self._active_stream_cfg:
+                    playing = float(body.get("rate", 1)) > 0
+                    clock = self._active_stream_cfg.clock
+                    if clock:
+                        clock.set_rate_anchor(body if playing else {})
+                    self.callbacks.on_rate(playing)
             else:
                 until = int(body["flushUntilSeq"]) if "flushUntilSeq" in body else None
                 start = int(body["flushFromSeq"]) if "flushFromSeq" in body else None
@@ -397,7 +403,8 @@ class AirPlayControlSession:
             self._timing_server = NtpTimingServer(self.bind)
             self._timing_port = await self._timing_server.start()
 
-        use_ptp = timing_protocol == "PTP" and self.ptp_active
+        use_ptp = timing_protocol == "PTP" and self._ptp is not None
+        self._clock_service = self._ptp if use_ptp else None
         return {
             "eventPort": self._event_port,
             "timingPort": 0 if use_ptp else self._timing_port,
@@ -454,6 +461,7 @@ class AirPlayControlSession:
             peer_timing = int(body.get("timingPort", 0) or 0)
             if 0 < peer_timing <= 65535 and self._timing_server is not None and ports["timingPort"]:
                 self._timing_server.start_peer_probe(self.peer_ip, peer_timing)
+                self._clock_service = self._timing_server
             return self._plist_response(ports)
 
         if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
@@ -508,6 +516,8 @@ class AirPlayControlSession:
             ):
                 return RtspResponse(415, "Unsupported Media Type")
             await self._stop_audio()
+            if self._clock_service:
+                cfg.clock = PlaybackClock(cfg.sample_rate, self.peer_ip, self._clock_service)
             if stype == STREAM_TYPE_BUFFERED:
                 srv: RealtimeAudioUdpServer | BufferedAudioTcpServer = BufferedAudioTcpServer(
                     decryptor,
@@ -530,6 +540,7 @@ class AirPlayControlSession:
                     bind=self.bind,
                     peer_ip=self.peer_ip,
                     peer_control_port=int(stream.get("controlPort") or 0),
+                    on_sync=cfg.clock.receive_sync if cfg.clock else None,
                 )
                 data_port, ctrl_port = await srv.start()
                 stream_resp = {
@@ -578,6 +589,8 @@ class AirPlayControlSession:
         if 0 < peer_port <= 65535:
             self._timing_server.start_peer_probe(self.peer_ip, peer_port)
         cfg = self._raop_stream_cfg or AudioStreamConfig(codec=AudioCodec.ALAC)
+        if 0 < peer_port <= 65535:
+            cfg.clock = PlaybackClock(cfg.sample_rate, self.peer_ip, self._timing_server)
         decryptor = AudioPacketDecryptor()
         srv = RealtimeAudioUdpServer(
             decryptor,
@@ -585,6 +598,7 @@ class AirPlayControlSession:
             bind=self.bind,
             peer_ip=self.peer_ip,
             peer_control_port=int(transport_ports.get("control_port", "0")),
+            on_sync=cfg.clock.receive_sync if cfg.clock else None,
         )
         data_port, ctrl_port = await srv.start()
         await self._begin_audio(srv, cfg, 1)
