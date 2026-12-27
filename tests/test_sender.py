@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from airdows.app import AirdowsEngine, PlaybackState
-from airdows.config import AirdowsConfig
+from airdows.config import AirdowsConfig, QualityMode
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["airplay2", "classic"])
@@ -22,7 +22,12 @@ async def test_pyatv_audio(tmp_path, legacy):
         wav.setparams((2, 2, 44100, 0, "NONE", "NONE"))
         wav.writeframes(np.column_stack((samples, -samples)).tobytes())
 
-    cfg = AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False)
+    cfg = AirdowsConfig(
+        port=0,
+        bind_address="127.0.0.1",
+        enable_ptp=False,
+        quality_mode=QualityMode.CLASSIC if legacy else QualityMode.AUTOMATIC,
+    )
     engine = AirdowsEngine(cfg)
     chunks = []
     with (
@@ -34,9 +39,6 @@ async def test_pyatv_audio(tmp_path, legacy):
         try:
             desc = engine.server.build_descriptor()
             properties = {k.decode(): v.decode() for k, v in desc.raop_txt().items()}
-            if legacy:
-                properties.pop("ft")
-                properties.pop("vv")
             remote = pyatv.conf.AppleTV(IPv4Address("127.0.0.1"), desc.name)
             remote.add_service(
                 pyatv.conf.ManualService(desc.device_id, pyatv.const.Protocol.RAOP, port, properties)

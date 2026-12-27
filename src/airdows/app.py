@@ -36,6 +36,7 @@ class ReceiverStatus:
     track_title: str = ""
     track_artist: str = ""
     track_album: str = ""
+    artwork: bytes | None = None
     codec_name: str = ""
 
 
@@ -139,6 +140,7 @@ class AirdowsEngine:
         self.status.track_title = meta.title
         self.status.track_artist = meta.artist
         self.status.track_album = meta.album
+        self.status.artwork = meta.artwork
         self._notify()
 
     def _on_flush(self, _seq: int | None) -> None:

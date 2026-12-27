@@ -8,9 +8,16 @@ import os
 import socket
 import uuid
 from dataclasses import asdict, dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+class QualityMode(StrEnum):
+    AUTOMATIC = "Automatic"
+    PREFER = "Prefer Lossless"
+    CLASSIC = "Classic Lossless"
 
 
 def default_config_dir() -> Path:
@@ -62,6 +69,15 @@ class AirdowsConfig:
     require_pin: bool = False
     enable_ptp: bool = True
     enable_raop: bool = True
+    quality_mode: QualityMode = QualityMode.AUTOMATIC
+
+    def __post_init__(self):
+        try:
+            self.quality_mode = QualityMode(self.quality_mode)
+        except ValueError:
+            self.quality_mode = QualityMode.AUTOMATIC
+        if self.quality_mode == QualityMode.CLASSIC and (self.require_pin or not self.enable_raop):
+            self.quality_mode = QualityMode.AUTOMATIC
 
     def ensure_identity(self) -> Ed25519PrivateKey:
         """Ensure an Ed25519 keypair, MAC device ID, and UUID exist; return private key."""

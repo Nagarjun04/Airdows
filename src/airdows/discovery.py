@@ -13,6 +13,7 @@ from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 
 from . import __version__
+from .config import QualityMode
 
 log = logging.getLogger("airdows.discovery")
 
@@ -100,10 +101,16 @@ class ReceiverDescriptor:
     enable_ptp: bool = True
     enable_raop: bool = True
     extra_txt: dict[str, str] = field(default_factory=dict)
+    quality_mode: QualityMode = QualityMode.AUTOMATIC
 
     @property
     def features(self) -> int:
-        return build_audio_features(transient=not self.require_pin, ptp=self.enable_ptp)
+        flags = build_audio_features(transient=not self.require_pin, ptp=self.enable_ptp)
+        if self.quality_mode != QualityMode.AUTOMATIC:
+            flags &= ~int(Feature.AUDIO_FORMAT_1 | Feature.AUDIO_FORMAT_3 | Feature.AUDIO_FORMAT_4)
+        if self.quality_mode == QualityMode.CLASSIC:
+            flags &= ~int(Feature.SUPPORTS_BUFFERED_AUDIO | Feature.SUPPORTS_PTP)
+        return flags
 
     @property
     def status_flags(self) -> int:
@@ -138,7 +145,7 @@ class ReceiverDescriptor:
         txt = {
             "txtvers": "1",
             "ch": "2",
-            "cn": "0,1,2,3",
+            "cn": "0,1,2,3" if self.quality_mode == QualityMode.AUTOMATIC else "1",
             "da": "true",
             "et": "0",
             "ft": format_features(self.features),
@@ -155,6 +162,10 @@ class ReceiverDescriptor:
             "vs": self.source_version,
             "vv": "2",
         }
+        if self.quality_mode == QualityMode.CLASSIC:
+            # A classic-only endpoint must not advertise an AirPlay 2 upgrade.
+            for key in ("ft", "vv", "pk", "sf"):
+                del txt[key]
         return {k.encode("utf-8"): v.encode("utf-8") for k, v in txt.items()}
 
     def info_plist(self) -> dict:
@@ -164,6 +175,11 @@ class ReceiverDescriptor:
         alac_44100_16 = 1 << 18
         alac_48000_24 = 1 << 21
         aac_stereo = (1 << 22) | (1 << 23)
+        buffered = alac_44100_16 | alac_48000_24
+        if self.quality_mode == QualityMode.AUTOMATIC:
+            buffered |= aac_stereo
+        elif self.quality_mode == QualityMode.CLASSIC:
+            buffered = 0
         txt_bytes = bytearray()
         for k, v in self.airplay_txt().items():
             entry = k + b"=" + v
@@ -183,7 +199,7 @@ class ReceiverDescriptor:
             "features": self.features,
             "supportedFormats": {
                 "audioStream": alac_44100_16,
-                "bufferStream": alac_44100_16 | alac_48000_24 | aac_stereo,
+                "bufferStream": buffered,
             },
             "keepAliveLowPower": True,
             "keepAliveSendStatsAsBody": True,
@@ -262,6 +278,8 @@ class AirPlayAdvertiser:
                 server=server_host,
             )
         ]
+        if self.descriptor.quality_mode == QualityMode.CLASSIC:
+            services.clear()
         if self.descriptor.enable_raop:
             mac_compact = self.descriptor.device_id.replace(":", "").upper()
             services.append(

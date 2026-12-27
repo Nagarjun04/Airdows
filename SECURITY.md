@@ -13,6 +13,8 @@ Use [GitHub's private reporting form](https://github.com/Nagarjun04/Airdows/secu
 
 ## Protect your data
 
+Airdows displays sender artwork from memory. It does not fetch cover URLs or save cover files. The mini player sends AirPlay 2 commands over the audio session's event channel. For classic senders, a button press can resolve a local DACP service and send an HTTP control request to that sender's address. Use classic mode only on a trusted local network.
+
 `%APPDATA%\Airdows\config.json` contains the receiver's private identity and pairing data. Never upload it. The speaker name may include the computer name and is visible on the network. You can change it with **Rename**.
 
 Logs in `%APPDATA%\Airdows\airdows.log` may identify devices and network addresses. Share only the few relevant lines after redacting names, addresses, and identifiers. Check screenshots for the same details. Avoid sharing raw packet captures, credentials, or audio.

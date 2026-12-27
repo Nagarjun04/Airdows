@@ -26,6 +26,7 @@ from ..crypto import (
     tlv_decode,
     tlv_encode,
 )
+from .remote import COMMANDS, ClassicRemote, EventRemote, supported_commands
 from .rtp import (
     AudioPacket,
     AudioPacketDecryptor,
@@ -204,7 +205,9 @@ class AirPlayControlSession:
         self._raop_stream_cfg: AudioStreamConfig | None = None
 
         self._event_server: asyncio.Server | None = None
-        self._event_writer: asyncio.StreamWriter | None = None
+        self._remote: EventRemote | None = None
+        self._classic = ClassicRemote(peer_ip, local_ip)
+        self._enabled: frozenset[int] | None = None
         self._event_port = 0
         self._timing_server: NtpTimingServer | None = None
         self._timing_port = 0
@@ -212,11 +215,40 @@ class AirPlayControlSession:
         self._active_stream_cfg: AudioStreamConfig | None = None
         self._stream_id: int | None = None
         self.last_packet_at = 0.0
-        self._bg_tasks: list[asyncio.Task[None]] = []
+        self._bg_tasks: list[asyncio.Task] = []
 
     @property
     def has_audio(self) -> bool:
         return self._active_stream_cfg is not None
+
+    def controls(self, paused: bool) -> dict[str, int]:
+        if not self.has_audio:
+            return {}
+        if self._remote:
+            enabled = self._enabled
+            available = {k: v for k, v in COMMANDS.items() if enabled is None or v in enabled}
+            if "toggle" not in available:
+                action = "play" if paused else "pause"
+                if action in available:
+                    available["toggle"] = available[action]
+            return available
+        if self._classic.service and self._classic.token:
+            return {k: COMMANDS[k] for k in ("toggle", "next", "previous")}
+        return {}
+
+    async def send_control(self, action: str, paused: bool) -> bool:
+        command = self.controls(paused).get(action)
+        if command is None:
+            return False
+        if self._remote:
+            return await self._remote.send(command)
+        task = asyncio.create_task(self._classic.send(action))
+        self._bg_tasks.append(task)
+        try:
+            return await task
+        finally:
+            if task in self._bg_tasks:
+                self._bg_tasks.remove(task)
 
     def _deliver(self, packet: AudioPacket, cfg: AudioStreamConfig) -> None:
         if self._active_stream_cfg is cfg:
@@ -267,6 +299,7 @@ class AirPlayControlSession:
             return self._handle_pair_verify(req)
         if self.require_pin and self.secure is None:
             return RtspResponse(403, "Forbidden")
+        self._classic.observe(req.headers)
         if uri in ("/fp-setup", "/fp-setup2"):
             reply = self._fairplay.handle_fp_setup(req.body)
             return RtspResponse(200, "OK", {"Content-Type": "application/octet-stream"}, reply)
@@ -467,19 +500,16 @@ class AirPlayControlSession:
         if (
             self._event_server is None
             or not self._event_server.is_serving()
-            or self._event_writer is not None
+            or self._remote is not None
             or writer.get_extra_info("peername")[0] != self.peer_ip
         ):
             writer.close()
             return
-        self._event_writer = writer
+        self._remote = EventRemote(writer, self.pairing_secret)
         try:
-            while await reader.read(4096):
-                pass
-        except OSError:
-            pass
+            await self._remote.read_replies(reader)
         finally:
-            self._event_writer = None
+            self._remote = None
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
@@ -693,35 +723,56 @@ class AirPlayControlSession:
             return RtspResponse(200, "OK")
 
         if "x-dmap-tagged" in ct:
-            meta = parse_dmap_metadata(req.body)
-            self._metadata.title = meta.title or self._metadata.title
-            self._metadata.artist = meta.artist or self._metadata.artist
-            self._metadata.album = meta.album or self._metadata.album
-            self.callbacks.on_metadata(self._metadata)
+            self._merge_metadata(parse_dmap_metadata(req.body))
             return RtspResponse(200, "OK")
 
         if ct.startswith("image/"):
-            self._metadata.artwork = req.body
-            self._metadata.artwork_mime = ct.split(";", 1)[0].strip()
-            self.callbacks.on_metadata(self._metadata)
+            self._merge_metadata(
+                TrackMetadata(artwork=req.body, artwork_mime=ct.split(";", 1)[0].strip())
+            )
             return RtspResponse(200, "OK")
 
         return RtspResponse(200, "OK")
+
+    def _merge_metadata(self, incoming: TrackMetadata) -> None:
+        previous = self._metadata
+        if incoming.title and previous.title and previous.title != incoming.title:
+            previous = TrackMetadata()
+        self._metadata = TrackMetadata(
+            title=incoming.title or previous.title,
+            artist=incoming.artist or previous.artist,
+            album=incoming.album or previous.album,
+            artwork=previous.artwork if incoming.artwork is None else incoming.artwork or None,
+            artwork_mime=previous.artwork_mime if incoming.artwork is None else incoming.artwork_mime,
+        )
+        if self.has_audio:
+            self.callbacks.on_metadata(self._metadata)
 
     def _handle_misc_post(self, uri: str, req: RtspRequest) -> RtspResponse:
         if uri == "/command" and req.body:
             with contextlib.suppress(Exception):
                 cmd = plistlib.loads(req.body)
-                if isinstance(cmd, dict) and cmd.get("type") == "updateMRState":
-                    params = cmd.get("params", {})
-                    title = params.get("kMRMediaRemoteNowPlayingInfoTitle")
-                    artist = params.get("kMRMediaRemoteNowPlayingInfoArtist")
-                    album = params.get("kMRMediaRemoteNowPlayingInfoAlbum")
-                    if title or artist or album:
-                        self._metadata.title = title or self._metadata.title
-                        self._metadata.artist = artist or self._metadata.artist
-                        self._metadata.album = album or self._metadata.album
-                        self.callbacks.on_metadata(self._metadata)
+                params = cmd.get("params", {})
+                if cmd.get("type") == "updateMRSupportedCommands":
+                    self._enabled = supported_commands(params.get("mrSupportedCommandsFromSender"))
+                elif cmd.get("type") in ("updateMRState", "updateMRNowPlayingInfo"):
+                    info = params.get("params", params)
+                    prefix = "kMRMediaRemoteNowPlayingInfo"
+
+                    def label(key):
+                        value = info.get(prefix + key)
+                        return value[:1024].strip() if isinstance(value, str) else ""
+
+                    art = info.get(prefix + "ArtworkData")
+                    self._merge_metadata(
+                        TrackMetadata(
+                            title=label("Title"),
+                            artist=label("Artist"),
+                            album=label("Album"),
+                            artwork=art if isinstance(art, bytes) else None,
+                            artwork_mime=label("ArtworkMIMEType"),
+                        )
+                    )
         return RtspResponse(200, "OK")
 
     async def _begin_audio(self, server, cfg: AudioStreamConfig, stream_id: int) -> None:
@@ -730,6 +781,8 @@ class AirPlayControlSession:
         self._stream_id = stream_id
         try:
             self.callbacks.on_session_start(self._client_name, cfg)
+            if self._metadata != TrackMetadata():
+                self.callbacks.on_metadata(self._metadata)
             self.callbacks.on_volume(self._volume_db)
         except Exception:
             await self._stop_audio()
@@ -745,6 +798,7 @@ class AirPlayControlSession:
         self._audio_servers.clear()
         if self.has_audio:
             self._active_stream_cfg = None
+            self._metadata = TrackMetadata()
             self._stream_id = None
             self.callbacks.on_session_end()
 
@@ -753,8 +807,8 @@ class AirPlayControlSession:
         await self._stop_audio()
         if self._event_server is not None:
             self._event_server.close()
-            if self._event_writer is not None:
-                self._event_writer.close()
+            if self._remote is not None:
+                self._remote.writer.close()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._event_server.wait_closed(), 1.5)
             self._event_server = None

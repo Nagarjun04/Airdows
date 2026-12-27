@@ -62,9 +62,23 @@ For automatic startup, check **Start with Windows in the tray** in the main wind
 
 This project focuses on audio. Video, screen mirroring and Spotify Connect are outside its scope. Some protected content, older encrypted streams and seek behavior may be unsupported.
 
+## Mini player
+
+Start a track on your iPhone, select Airdows in AirPlay and open the tray window. **Previous**, **Play/Pause** and **Next** send commands to the connected player. Use the iPhone if the app limits skips or omits remote controls. The player shows the title, artist and square album cover when available. A record icon appears when the sender omits cover art.
+
 ## Audio quality
 
-During playback the connection instructions give way to a live quality readout. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
+To try another **Audio mode**, switch to **iPhone Speaker**, choose a mode in Airdows, then reconnect. The choice is saved on this PC.
+
+| Mode | What the receiver offers |
+| --- | --- |
+| **Automatic** (default) | AirPlay 2 with AAC and ALAC, plus classic playback. Recommended for regular Wi-Fi and multiple speakers. |
+| **Prefer Lossless** | Requests ALAC by advertising only ALAC formats. If the sender still sends AAC, Airdows plays it and shows **Lossy**. |
+| **Classic Lossless** | Advertises only a classic RAOP speaker requesting stereo ALAC at 16-bit/44.1 kHz. For one speaker, without AirPlay 2 multi-room sync. Unavailable if a PIN is required or RAOP is disabled. |
+
+Both lossless modes are experimental. Some iPhones or apps may refuse to connect. Return to **Automatic** and reselect the speaker if needed.
+
+During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. **Lossy** identifies AAC or Opus. The label follows the audio reaching playback, even when a sender changes formats between songs. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
 
 - **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
 - **Output** shows the stereo 32-bit floating-point PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.

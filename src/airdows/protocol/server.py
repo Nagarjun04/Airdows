@@ -7,7 +7,7 @@ import contextlib
 import logging
 import time
 
-from ..config import AirdowsConfig
+from ..config import AirdowsConfig, QualityMode
 from ..discovery import AirPlayAdvertiser, ReceiverDescriptor, detect_local_ipv4_addresses
 from ..windows.hotspot import is_iphone_hotspot
 from .rtsp import RtspMessageParser, RtspRequest, RtspResponse
@@ -56,6 +56,7 @@ class AirPlayServer:
             require_pin=self.config.require_pin,
             enable_ptp=self.ptp_available,
             enable_raop=self.config.enable_raop,
+            quality_mode=self.config.quality_mode,
         )
 
     async def start(self) -> int:
@@ -97,6 +98,10 @@ class AirPlayServer:
     def ptp_available(self) -> bool:
         return self._ptp is not None and self._ptp.active
 
+    @property
+    def active_session(self) -> AirPlayControlSession | None:
+        return self._owner
+
     async def _refresh_network(self, *, force: bool = False) -> None:
         """Use one route snapshot for the timing service, /info and both Bonjour records."""
         async with self._network_lock:
@@ -106,7 +111,11 @@ class AirPlayServer:
             if previous is None or previous[:2] != (addresses, hotspot):
                 self._retry_ptp_at = 0.0
 
-            if self.config.enable_ptp and not hotspot:
+            if (
+                self.config.enable_ptp
+                and not hotspot
+                and self.config.quality_mode != QualityMode.CLASSIC
+            ):
                 if not self.ptp_available and time.monotonic() >= self._retry_ptp_at:
                     self._ptp = PtpClockService(self.config.bind_address)
                     if not await self._ptp.start():
@@ -153,6 +162,26 @@ class AirPlayServer:
         """Refresh mDNS advertisement after renaming the speaker or changing settings."""
         if self._advertiser is not None:
             await self._refresh_network(force=True)
+
+    async def change_quality_mode(self, mode: QualityMode) -> None:
+        """Switch discovery profiles only between sessions. Preserve the working choice on failure."""
+        mode = QualityMode(mode)
+        if mode == QualityMode.CLASSIC and (self.config.require_pin or not self.config.enable_raop):
+            raise ValueError("Classic requires RAOP and is unavailable with a PIN.")
+        async with self._setup_lock:
+            if self._owner is not None:
+                raise ValueError("Switch to iPhone Speaker before changing the AirPlay mode.")
+            previous = self.config.quality_mode
+            if previous == mode:
+                return
+            self.config.quality_mode = mode
+            try:
+                await self.update_advertisement()
+                self.config.save()
+            except Exception:
+                self.config.quality_mode = previous
+                await self.update_advertisement()
+                raise
 
     async def serve_forever(self) -> None:
         """Start and run until cancelled."""
@@ -207,6 +236,10 @@ class AirPlayServer:
         method = req.method.upper()
         if method == "SETUP":
             async with self._setup_lock:
+                if self.config.quality_mode == QualityMode.CLASSIC and (
+                    "transport" not in req.headers or req.body
+                ):
+                    return RtspResponse(461, "Unsupported Transport")
                 if self._owner not in (None, session):
                     return RtspResponse(453, "Not Enough Bandwidth")
                 # A connection can outlive an advertisement or timing change.

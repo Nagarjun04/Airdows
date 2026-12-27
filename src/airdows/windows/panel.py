@@ -12,15 +12,11 @@ from PIL import ImageTk
 from ..app import PlaybackState
 from ..audio import list_wasapi_output_devices
 from ..audio.quality import AudioQuality
+from ..config import QualityMode
 from ..protocol import AudioCodec
 from .autostart import is_autostart_enabled
+from .miniplayer import ACCENT, INK, MINT, MUTED, PAPER, MiniPlayer
 from .spatial import spatial_status
-
-PAPER = "#f8faf9"
-INK = "#152824"
-MUTED = "#516962"
-ACCENT = "#006b51"
-MINT = "#dfefe9"
 
 
 def quality_lines(q: AudioQuality | None, paused: bool = False) -> tuple[str, str, str]:
@@ -30,7 +26,7 @@ def quality_lines(q: AudioQuality | None, paused: bool = False) -> tuple[str, st
         return "Audio quality", "Waiting for audio…", ""
     codec = q.codec.name.replace("_", "-").replace("OPUS", "Opus")
     mode = "Mono" if q.channels == 1 else "Stereo"
-    heading = "Lossless AirPlay" if q.codec in (AudioCodec.PCM, AudioCodec.ALAC) else "AirPlay"
+    heading = "Lossless" if q.codec in (AudioCodec.PCM, AudioCodec.ALAC) else "Lossy"
     depth = f" · {q.bit_depth}-bit" if q.bit_depth else ""
     kbps = f"{q.input_kbps:,} kbps" if q.input_kbps is not None else "Measuring…"
     return (
@@ -55,24 +51,33 @@ class ReceiverPanel:
         root.iconphoto(True, self.icon)
         self.scale = root.winfo_fpixels("1i") / 96
         self.width = int(360 * self.scale)
-        header = self.row(22)
+        header = self.row(16)
         self.logo = ImageTk.PhotoImage(image.resize((int(32 * self.scale),) * 2))
         tk.Label(header, image=self.logo, bg=PAPER).pack(side="left", padx=(0, 9))
         self.text(header, "Airdows", 14, True).pack(side="left")
         self.badge = self.text(header, "Starting…", 10, True, ACCENT)
         self.badge.pack(side="right")
 
-        title = self.row(22)
+        self.hero = self.row(14)
+        self.identity = tk.Frame(self.hero, bg=PAPER)
+        title = tk.Frame(self.identity, bg=PAPER)
+        title.pack(fill="x")
         self.text(title, "AirPlay speaker", 10, color=MUTED).pack(side="left")
         self.button(title, "Rename", self.rename, link=True).pack(side="right")
-        self.speaker = self.text(self.row(0), "", 19, True)
+        self.speaker = self.text(self.identity, "", 19, True)
         self.speaker.pack(anchor="w")
-        self.track = self.text(self.row(4), "", 10, color=MUTED)
-        self.track.pack(anchor="w")
+        self.track = self.text(self.identity, "", 10, color=MUTED)
+        self.track.pack(anchor="w", pady=(3, 0))
+        self.playing = tk.Frame(self.hero, bg=PAPER)
+        self.mini = MiniPlayer(self, self.playing)
 
-        self.output = self.button(self.row(12), "", self.select_output)
+        self.output = self.button(self.row(10), "", self.select_output)
         self.output.configure(anchor="w", wraplength=self.width - 32)
         self.output.pack(fill="x")
+        mode_row = self.row(5)
+        self.text(mode_row, "Audio mode", 10, color=MUTED).pack(side="left")
+        self.mode = self.button(mode_row, "", self.select_mode, link=True)
+        self.mode.pack(side="right")
         sync_row = self.row(6)
         self.timing = self.text(sync_row, "", 10, color=MUTED)
         self.timing.pack(side="left")
@@ -120,14 +125,14 @@ class ReceiverPanel:
         self.test_address = self.text(self.row(16), "", 10, color=ACCENT)
         self.test_address.pack(anchor="w")
         self.note = self.text(self.row(6), "", 10, color=MUTED)
-        self.note.configure(text="Checking network settings…", height=3)
+        self.note.configure(text="Checking network settings…", height=2)
         self.note.pack(anchor="w")
         actions = self.row(12)
         self.action = self.button(actions, "Network settings", self.network_action)
         self.action.configure(state="disabled")
         self.action.pack(side="left")
         self.button(actions, "Hide to tray", root.withdraw, primary=True).pack(side="right")
-        foot = self.row(14)
+        foot = self.row(9)
         self.button(foot, "Quit", app.quit, link=True).pack(side="right")
         self.text(foot, "Right-click the tray icon for settings.", 9, color=MUTED).pack(side="left")
         tk.Frame(root, height=14, width=self.width + int(48 * self.scale), bg=PAPER).pack()
@@ -193,16 +198,20 @@ class ReceiverPanel:
             if ip != "127.0.0.1"
             else ""
         )
-        track = " · ".join(s for s in (st.track_title, st.track_artist) if s)
         if st.state != PlaybackState.IDLE:
-            text = track or st.client_name
+            self.identity.pack_forget()
+            self.playing.pack(fill="x")
         else:
+            self.playing.pack_forget()
+            self.identity.pack(fill="x")
             text = (
                 "Audio only  ·  No PIN required"
                 if not self.app.config.require_pin
                 else "Audio only  ·  PIN required"
             )
-        self.track.configure(text=text[:100])
+            self.track.configure(text=text)
+        self.mini.refresh(st)
+        self.mode.configure(text=f"{self.app.config.quality_mode}   ▾")
         device = self.app.config.output_device or "Windows default"
         self.output.configure(text=f"Output   ·   {device}   ▾")
         self.refresh_sync()
@@ -215,13 +224,13 @@ class ReceiverPanel:
             return
         self.quality_state = (state, quality)
         if state == PlaybackState.IDLE:
-            self.heading.configure(text="Connect your iPhone")
+            self.heading.configure(text="Connect your iPhone", fg=INK)
             for n, (label, value, step) in enumerate(self.help_lines, 1):
                 label.configure(text=str(n), width=0)
                 value.configure(text=step, wraplength=self.width - 24)
             return
         title, source, output = quality_lines(quality, state == PlaybackState.PAUSED)
-        self.heading.configure(text=title)
+        self.heading.configure(text=title, fg=ACCENT if title.startswith("Lossless") else INK)
         conversion = ""
         if output and quality:
             conversion = (
@@ -252,8 +261,8 @@ class ReceiverPanel:
         self.text(body, "AirPlay quality", 12, True).pack(anchor="w")
         self.text(
             body,
-            "Your iPhone chooses the format. ALAC and PCM carry lossless audio. "
-            "An earlier step may still have compressed the song.",
+            "Lossless means the AirPlay stream uses ALAC or PCM. AAC and Opus are lossy. "
+            "The original recording may already have been compressed.",
             10,
             color=MUTED,
         ).pack(anchor="w", pady=6)
@@ -302,16 +311,44 @@ class ReceiverPanel:
         self.button(actions, "Open Sound settings", sound_settings, primary=True).pack(side="right")
         check()
 
+    def select_mode(self):
+        if self.app.engine.status.state != PlaybackState.IDLE:
+            messagebox.showinfo(
+                "Audio mode",
+                "Switch to iPhone Speaker first, then choose a mode and reconnect.",
+                parent=self.root,
+            )
+            return
+        cfg = self.app.config
+        menu = tk.Menu(self.root, tearoff=0)
+        self.mode_choice = tk.StringVar(value=cfg.quality_mode.value)
+        for mode, note in (
+            (QualityMode.AUTOMATIC, "Best compatibility"),
+            (QualityMode.PREFER, "Request ALAC"),
+            (QualityMode.CLASSIC, "One speaker · 16-bit / 44.1 kHz"),
+        ):
+            disabled = mode == QualityMode.CLASSIC and (cfg.require_pin or not cfg.enable_raop)
+            menu.add_radiobutton(
+                label=f"{mode}   ·   {note}",
+                value=mode.value,
+                variable=self.mode_choice,
+                state="disabled" if disabled else "normal",
+                command=lambda m=mode: self.app.select_mode(m),
+            )
+        menu.tk_popup(self.mode.winfo_rootx(), self.mode.winfo_rooty() + self.mode.winfo_height())
+
     def refresh_sync(self):
         server = self.app.engine.server
         active = self.app.engine.player.sync_active
         offset = self.app.config.latency_offset_ms
-        state = (active, offset, server.on_hotspot, server.ptp_available)
+        state = (active, offset, server.on_hotspot, server.ptp_available, self.app.config.quality_mode)
         if state == getattr(self, "sync_state", None):
             return
         self.sync_state = state
         mode = "PTP" if server.ptp_available else "NTP"
-        if server.on_hotspot:
+        if self.app.config.quality_mode == QualityMode.CLASSIC:
+            label = "Classic · NTP"
+        elif server.on_hotspot:
             label = "Hotspot · NTP"
         elif active:
             label = "Sender clock active"

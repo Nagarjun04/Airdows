@@ -100,6 +100,7 @@ class AirdowsTrayApp:
             self.check_network()
         self._panel.refresh_sync()
         self._panel.refresh_quality()
+        self._panel.mini.refresh_controls()
         self._panel.root.after(100, self._tick)
 
     def _on_status_change(self, _status: ReceiverStatus):
@@ -188,6 +189,22 @@ class AirdowsTrayApp:
         if not self._updating and self._ready:
             self._updating = True
             self._submit(self.engine.server.update_advertisement(), self._renamed)
+
+    def select_mode(self, mode):
+        if self._updating or not self._ready or self.config.quality_mode == mode:
+            return
+        self._updating = True
+        self._panel.mode.configure(state="disabled")
+
+        def done(future):
+            self._updating = False
+            self._panel.mode.configure(state="normal")
+            self._refresh()
+            if future.exception():
+                self._panel.error(str(future.exception()))
+
+        self._panel.mode.configure(text="Updating…")
+        self._submit(self.engine.server.change_quality_mode(mode), done)
 
     def _renamed(self, future):
         self._updating = False

@@ -208,6 +208,7 @@ async def test_e2e_airplay2_pairing_audio_and_metadata(tmp_path) -> None:
             assert st == 200
             ports = plistlib.loads(p1_resp)
             assert ports["eventPort"] > 0 and ports["timingPort"] > 0
+            events, event_writer = await asyncio.open_connection("127.0.0.1", ports["eventPort"])
 
             # 4. SETUP Phase 2 (Realtime ALAC stream type 96 with shk)
             shk = os.urandom(32)
@@ -238,6 +239,40 @@ async def test_e2e_airplay2_pairing_audio_and_metadata(tmp_path) -> None:
             assert data_port > 0
             assert engine.status.state == PlaybackState.STREAMING
             assert engine.status.client_name == "Test iPhone"
+
+            # Remote requests travel over the paired audio event socket, independently of RTSP control.
+            from airdows.crypto.keys import event_channel_keys
+            from airdows.protocol import RtspMessageParser
+
+            event_read, event_write = event_channel_keys(shared_k)
+            phone = SecureChannel(event_write, event_read)
+            session = engine.server.active_session
+            assert session is not None
+            parser = RtspMessageParser()
+            for i, (action, number) in enumerate((("previous", 5), ("toggle", 2), ("next", 4)), 1):
+                command = asyncio.create_task(session.send_control(action, False))
+                async with asyncio.timeout(2):
+                    requests = []
+                    while not requests:
+                        chunk = await events.read(4096)
+                        assert chunk
+                        for block in phone.feed(chunk):
+                            requests.extend(parser.feed(block))
+                    req = requests[0]
+                    assert (req.method, req.uri, req.cseq) == ("POST", "/command", str(i))
+                    assert plistlib.loads(req.body) == {
+                        "type": "sendMediaRemoteCommand",
+                        "modernMediaRemoteCommand": number,
+                    }
+                    reply = phone.encrypt(
+                        f"RTSP/1.0 200 OK\r\nCSeq: {i}\r\nContent-Length: 0\r\n\r\n".encode()
+                    )
+                    event_writer.write(reply[:7])
+                    await event_writer.drain()
+                    event_writer.write(reply[7:])
+                    assert await command
+            event_writer.close()
+            await event_writer.wait_closed()
 
             # 5. RECORD + SET_PARAMETER volume & DMAP metadata
             st, _, _ = await send_enc("RECORD", f"rtsp://127.0.0.1/{port}", 6)
