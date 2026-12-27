@@ -1,6 +1,7 @@
 ; Use a stable, per-user app ID so updates share one uninstall entry.
 [Setup]
 AppId=Airdows.Windows
+AppMutex=Local\Airdows.Windows.Receiver
 AppName=Airdows
 AppVersion={#AppVersion}
 AppVerName=Airdows {#AppVersion}
@@ -33,6 +34,10 @@ RestartApplications=no
 SignTool=airdows
 SignedUninstaller=yes
 #endif
+
+[Messages]
+SetupAppRunningError=Choose Quit from the Airdows tray menu before installing.%n%nClick OK to continue or Cancel to exit.
+UninstallAppRunningError=Choose Quit from the Airdows tray menu before uninstalling.%n%nClick OK to continue or Cancel to exit.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
