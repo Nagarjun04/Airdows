@@ -2,12 +2,15 @@
 av==19.1.0
 altgraph==0.17.5
 cffi==2.1.1
+comtypes==1.5.1
 cryptography==51.0.1
 ifaddr==0.2.0
 numpy==2.5.5
 packaging==26.4
 pefile==2024.8.26
 pillow==13.0.0
+psutil==7.2.2
+pycaw==20260927
 pycparser==3.12
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
@@ -17,4 +20,11 @@ pywin32-ctypes==0.2.3
 setuptools==84.2.1
 six==1.17.0
 sounddevice==0.5.6
+typing_extensions==4.16.0
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Media==3.2.1
+winrt-Windows.Media.Interop==3.2.1
+winrt-Windows.Storage.Streams==3.2.1
 zeroconf==0.154.1

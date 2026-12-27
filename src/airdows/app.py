@@ -17,6 +17,7 @@ from .protocol import (
     TrackMetadata,
 )
 from .protocol.session import STREAM_TYPE_BUFFERED, STREAM_TYPE_REALTIME, buffered_format
+from .windows.volume import VolumeLink
 
 log = logging.getLogger("airdows.app")
 
@@ -47,10 +48,13 @@ class AirdowsEngine:
         self,
         config: AirdowsConfig,
         on_status_change=None,
+        *,
+        volume_link: VolumeLink | None = None,
     ) -> None:
         self.config = config
         self.on_status_change = on_status_change
         self.status = ReceiverStatus()
+        self.volume_link = volume_link
         self.player = AudioPlayer(
             device_name=config.output_device,
             buffer_ms=config.buffer_ms,
@@ -67,6 +71,7 @@ class AirdowsEngine:
             on_session_start=self._on_session_start,
             on_audio_packet=self._on_audio_packet,
             on_volume=self._on_volume,
+            read_volume=self.read_volume,
             on_metadata=self._on_metadata,
             on_flush=self._on_flush,
             on_pause=self._on_pause,
@@ -89,6 +94,7 @@ class AirdowsEngine:
             actual_rate = self.player.start(cfg.sample_rate or 44100)
             self._decoder = AudioDecoder(cfg, target_sample_rate=actual_rate)
             self._active_cfg = cfg
+            self._bind_volume()
             self._decoded = False
             self._packets = 0
         self.status.state = PlaybackState.STREAMING
@@ -133,7 +139,49 @@ class AirdowsEngine:
             self.status.state = PlaybackState.STREAMING
             self._notify()
 
+    def _bind_volume(self) -> None:
+        if self.volume_link is None:
+            return
+        self.volume_link.end()
+        if self.config.link_windows_volume and self._active_cfg is not None:
+            try:
+                name = self.player.active_output_name()
+            except Exception:
+                log.warning("Cannot identify active volume endpoint", exc_info=True)
+                return
+            if self.volume_link.begin(name):
+                self.player.set_volume_db(0.0)
+
+    def set_volume_link(self, enabled: bool):
+        previous = self.config.link_windows_volume
+        self.config.link_windows_volume = enabled
+        try:
+            self.config.save()
+        except OSError:
+            self.config.link_windows_volume = previous
+            raise
+        self._bind_volume()
+
+    def read_volume(self) -> float | None:
+        if self.volume_link is not None and self.config.link_windows_volume:
+            return self.volume_link.read(self.config.output_device, idle=self._active_cfg is None)
+        return None
+
     def _on_volume(self, volume_db: float) -> None:
+        if self._active_cfg is None:
+            return
+        if (
+            self.config.link_windows_volume
+            and self.volume_link
+            and self.volume_link.endpoint is not None
+        ):
+            # SETUP can repeat the phone's old level before the first audio.
+            # It must never turn the whole PC up when a stream opens.
+            if not self._decoded:
+                return
+            if self.volume_link.apply(volume_db):
+                self.player.set_volume_db(0.0)
+                return
         self.player.set_volume_db(volume_db)
 
     def _on_metadata(self, meta: TrackMetadata) -> None:
@@ -168,6 +216,8 @@ class AirdowsEngine:
         with self._decoder_lock:
             self._decoder = None
             self._active_cfg = None
+            if self.volume_link:
+                self.volume_link.end()
             self.player.stop()
         self.status = ReceiverStatus(state=PlaybackState.IDLE)
         self._notify()
@@ -177,7 +227,10 @@ class AirdowsEngine:
 
     def switch_output_device(self, device_name: str | None) -> None:
         with self._decoder_lock:
-            new_rate = self.player.switch_device(device_name)
+            try:
+                new_rate = self.player.switch_device(device_name)
+            finally:
+                self._bind_volume()
             if self._active_cfg is not None and self._decoder is not None:
                 self._decoder = AudioDecoder(self._decoder.cfg, target_sample_rate=new_rate)
                 if self._active_cfg.stream_type == STREAM_TYPE_BUFFERED:

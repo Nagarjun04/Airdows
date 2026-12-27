@@ -13,6 +13,8 @@ Use [GitHub's private reporting form](https://github.com/Nagarjun04/Airdows/secu
 
 ## Protect your data
 
+The Windows media session makes the current title, artist, album and thumbnail available to Windows media controls, including system surfaces outside the tray window. While **Sync iPhone with Windows volume** is enabled, the connected audio sender can change the Windows volume of the active output for all apps. Disable it to keep phone volume changes local to Airdows. Only use Airdows on a trusted network.
+
 Airdows displays sender artwork from memory. It does not fetch cover URLs or save cover files. The mini player sends AirPlay 2 commands over the audio session's event channel. For classic senders, a button press can resolve a local DACP service and send an HTTP control request to that sender's address. Use classic mode only on a trusted local network.
 
 `%APPDATA%\Airdows\config.json` contains the receiver's private identity and pairing data. Never upload it. The speaker name may include the computer name and is visible on the network. You can change it with **Rename**.

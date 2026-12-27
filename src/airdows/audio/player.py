@@ -231,6 +231,12 @@ class AudioPlayer:
         log.error("Unable to open Windows audio: %s", " | ".join(errors))
         raise RuntimeError("No working Windows audio output stream could be opened")
 
+    def active_output_name(self) -> str | None:
+        """Resolve the device we actually opened, including backend fallbacks."""
+        if self._stream is not None:
+            return sd.query_devices(self._stream.device, "output")["name"]
+        return self.device_name
+
     def _open_device(
         self, device_idx: int | None, default_rate: int, preferred_rate: int, errors: list[str]
     ) -> int | None:

@@ -66,6 +66,14 @@ This project focuses on audio. Video, screen mirroring and Spotify Connect are o
 
 Start a track on your iPhone, select Airdows in AirPlay and open the tray window. **Previous**, **Play/Pause** and **Next** send commands to the connected player. Use the iPhone if the app limits skips or omits remote controls. The player shows the title, artist and square album cover when available. A record icon appears when the sender omits cover art.
 
+On Windows 11, press **Win + A** during playback to find the Airdows media card in Quick Settings. It shows the track and cover when available and sends supported playback commands back to the phone. You can also use your keyboard's media keys. Windows chooses which session is in focus when several apps play audio. The Airdows window stays hidden when you start a stream from the tray.
+
+## Volume control
+
+**Sync iPhone with Windows volume** links the phone to the Windows master slider for the output Airdows is playing through. This setting is on by default in the tray app. Adjusting the phone during playback changes the level for **all apps using that output**. Check the volume before listening on headphones. Windows mute remains separate.
+
+Airdows reports the Windows level at connection and when the phone asks for it. A Windows-side change might only appear on the phone when it asks again or reconnects. The separate Windows per-app mixer can still reduce Airdows playback. Turn off the checkbox to control Airdows alone. If the output is unavailable or ambiguous, the panel shows **App only** and uses software volume.
+
 ## Audio quality
 
 To try another **Audio mode**, switch to **iPhone Speaker**, choose a mode in Airdows, then reconnect. The choice is saved on this PC.

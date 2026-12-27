@@ -84,23 +84,37 @@ class ReceiverPanel:
         self.delay = self.button(sync_row, "", self.adjust_delay, link=True)
         self.delay.pack(side="right")
         self.autostart = tk.BooleanVar(root)
+        self.volume_link = tk.BooleanVar(root, value=self.app.config.link_windows_volume)
+        choices = {
+            "font": ("Segoe UI", 10),
+            "bg": PAPER,
+            "fg": INK,
+            "selectcolor": PAPER,
+            "activebackground": PAPER,
+            "activeforeground": ACCENT,
+            "cursor": "hand2",
+            "padx": 4,
+            "highlightthickness": 0,
+            "anchor": "w",
+        }
+        volume_row = self.row(4)
         tk.Checkbutton(
-            self.row(8),
+            volume_row,
+            **choices,
+            text="Sync iPhone with Windows volume",
+            variable=self.volume_link,
+            command=lambda: self.app.set_volume_link(self.volume_link.get()),
+        ).pack(side="left")
+        self.volume_text = self.text(volume_row, "", 10, True, ACCENT)
+        self.volume_text.pack(side="right")
+        tk.Checkbutton(
+            self.row(1),
+            **choices,
             text="Start with Windows in the tray",
             variable=self.autostart,
             command=lambda: self.app.set_autostart(self.autostart.get()),
-            font=("Segoe UI", 10),
-            bg=PAPER,
-            fg=INK,
-            selectcolor=PAPER,
-            activebackground=PAPER,
-            activeforeground=ACCENT,
-            cursor="hand2",
-            padx=4,
-            highlightthickness=0,
-            anchor="w",
         ).pack(anchor="w")
-        section = self.row(16)
+        section = self.row(11)
         self.heading = self.text(section, "", 11, True)
         self.heading.pack(side="left")
         self.details = None
@@ -189,6 +203,7 @@ class ReceiverPanel:
 
     def refresh(self):
         self.autostart.set(is_autostart_enabled())
+        self.volume_link.set(self.app.config.link_windows_volume)
         st = self.app.engine.status
         self.speaker.configure(text=self.app.config.speaker_name)
         self.badge.configure(text=self.app.status_text())
@@ -224,6 +239,7 @@ class ReceiverPanel:
             return
         self.quality_state = (state, quality)
         if state == PlaybackState.IDLE:
+            self.volume_text.configure(text="")
             self.heading.configure(text="Connect your iPhone", fg=INK)
             for n, (label, value, step) in enumerate(self.help_lines, 1):
                 label.configure(text=str(n), width=0)

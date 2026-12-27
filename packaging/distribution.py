@@ -18,6 +18,10 @@ SOURCES = DIST / f"Airdows-{VERSION}-build-sources.zip"
 
 # Libraries outside the Python package metadata.
 FILES = {
+    "pywinrt.txt": (
+        "https://raw.githubusercontent.com/pywinrt/pywinrt/wheels/v3.2.1/LICENSE",
+        "6e898069e8b3c6d8d23dc70ac7067cc2b7c9db14c36df873026758db82c0891d",
+    ),
     "portaudio.txt": (
         "https://raw.githubusercontent.com/PortAudio/portaudio/v19.7.0/LICENSE.txt",
         "ec52a1952d701f94e5135719a47376da4ee0b4a0201f1cafb49f61db6480ac3d",
@@ -76,6 +80,10 @@ def collect():
     for name in (
         "av",
         "cffi",
+        "comtypes",
+        "psutil",
+        "pycaw",
+        "typing_extensions",
         "cryptography",
         "ifaddr",
         "numpy",

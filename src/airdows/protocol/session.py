@@ -80,6 +80,7 @@ class ReceiverCallbacks:
     on_session_start: Callable[[str, AudioStreamConfig], None] = lambda _name, _cfg: None
     on_audio_packet: Callable[[AudioPacket, AudioStreamConfig], None] = lambda _pkt, _cfg: None
     on_volume: Callable[[float], None] = lambda _db: None
+    read_volume: Callable[[], float | None] = lambda: None
     on_metadata: Callable[[TrackMetadata], None] = lambda _meta: None
     on_flush: Callable[[int | None], None] = lambda _seq: None
     on_pause: Callable[[], None] = lambda: None
@@ -286,7 +287,12 @@ class AirPlayControlSession:
                 },
             )
         if method == "GET" and uri == "/info":
-            return self._plist_response(self.info_provider())
+            info = self.info_provider()
+            level = self.callbacks.read_volume()
+            if level is not None:
+                info["initialVolume"] = level
+                info["volumeControlType"] = 3
+            return self._plist_response(info)
         if uri == "/pair-pin-start":
             if self.require_pin:
                 self.callbacks.on_pin_requested(self.pin.decode("utf-8", errors="replace"))
@@ -702,7 +708,8 @@ class AirPlayControlSession:
     def _handle_get_parameter(self, req: RtspRequest) -> RtspResponse:
         query = req.body.decode("utf-8", errors="replace")
         if "volume" in query:
-            body = f"volume: {self._volume_db:.6f}\r\n".encode()
+            level = self.callbacks.read_volume()
+            body = f"volume: {self._volume_db if level is None else level:.6f}\r\n".encode()
             return RtspResponse(200, "OK", {"Content-Type": "text/parameters"}, body)
         return RtspResponse(200, "OK", {"Content-Type": "text/parameters"}, b"")
 
@@ -717,7 +724,8 @@ class AirPlayControlSession:
                         if not math.isfinite(volume):
                             continue
                         self._volume_db = min(0.0, max(-144.0, volume))
-                        self.callbacks.on_volume(self._volume_db)
+                        if self.has_audio:
+                            self.callbacks.on_volume(self._volume_db)
                     except ValueError:
                         pass
             return RtspResponse(200, "OK")
@@ -783,7 +791,8 @@ class AirPlayControlSession:
             self.callbacks.on_session_start(self._client_name, cfg)
             if self._metadata != TrackMetadata():
                 self.callbacks.on_metadata(self._metadata)
-            self.callbacks.on_volume(self._volume_db)
+            if self.callbacks.read_volume() is None:
+                self.callbacks.on_volume(self._volume_db)
         except Exception:
             await self._stop_audio()
             raise

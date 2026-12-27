@@ -24,6 +24,7 @@ if ($Release) {
 & $python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name Airdows --paths "$PSScriptRoot\src" `
     --specpath build --icon "$PSScriptRoot\build\Airdows.ico" --hidden-import pystray._win32 `
     --hidden-import PIL.IcoImagePlugin --collect-submodules zeroconf --exclude-module pytest `
+    --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections `
     --exclude-module pyatv --exclude-module numpy.testing @options "$PSScriptRoot\launcher.py"
 if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
 Write-Output "Built $PSScriptRoot\dist\Airdows.exe"

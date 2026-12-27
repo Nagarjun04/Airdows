@@ -48,8 +48,12 @@ Source: "..\dist\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Airdows"; Filename: "{app}\Airdows.exe"
-Name: "{userdesktop}\Airdows"; Filename: "{app}\Airdows.exe"; Tasks: desktopicon
+Name: "{userprograms}\Airdows"; Filename: "{app}\Airdows.exe"; AppUserModelID: "Airdows.Windows"
+Name: "{userdesktop}\Airdows"; Filename: "{app}\Airdows.exe"; Tasks: desktopicon; AppUserModelID: "Airdows.Windows"
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Airdows.Windows"; ValueType: string; ValueName: "DisplayName"; ValueData: "Airdows"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Airdows.Windows"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\Airdows.exe"
 
 [Run]
 Filename: "{app}\Airdows.exe"; Description: "Launch Airdows"; Flags: postinstall nowait skipifsilent

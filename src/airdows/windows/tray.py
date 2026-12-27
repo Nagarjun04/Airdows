@@ -18,7 +18,9 @@ from ..config import AirdowsConfig, normalize_speaker_name
 from .autostart import is_autostart_enabled, set_autostart_enabled
 from .firewall import is_public_network, request_firewall_setup
 from .instance import TrayInstance
+from .media import WindowsMedia, set_app_id
 from .panel import ReceiverPanel
+from .volume import windows_volume
 
 log = logging.getLogger("airdows.windows.tray")
 
@@ -48,7 +50,9 @@ class AirdowsTrayApp:
         self.config = config
         self._instance = instance
         self._loop = asyncio.new_event_loop()
-        self.engine = AirdowsEngine(config, on_status_change=self._on_status_change)
+        self.engine = AirdowsEngine(
+            config, on_status_change=self._on_status_change, volume_link=windows_volume()
+        )
         self._icon: pystray.Icon | None = None
         self._last_state = PlaybackState.IDLE
         self._queue = SimpleQueue()
@@ -56,8 +60,10 @@ class AirdowsTrayApp:
         self._checking = False
         self._address = ""
         self._panel: ReceiverPanel
+        self.media = WindowsMedia(self)
         self._updating = False
         self._pending = set()
+        self._volume_check = 0
 
     def status_text(self):
         if not self._ready:
@@ -93,7 +99,8 @@ class AirdowsTrayApp:
             pass
         except Exception:
             log.exception("Tray action failed")
-            self._panel.error("Could not complete this action. See the Airdows log for details.")
+            if self._panel.root.winfo_viewable():
+                self._panel.error("Could not complete this action. See the Airdows log for details.")
         if self._ready and self._address != self.engine.server.address:
             self._address = self.engine.server.address
             self._refresh()
@@ -101,7 +108,36 @@ class AirdowsTrayApp:
         self._panel.refresh_sync()
         self._panel.refresh_quality()
         self._panel.mini.refresh_controls()
+        self.media.refresh()
+        if self._volume_check == 0 and self._panel.root.winfo_viewable():
+            if self.config.link_windows_volume and self.engine.status.state != PlaybackState.IDLE:
+                self._submit(self._volume_level(), self._volume_read)
+            else:
+                self._panel.volume_text.configure(text="")
+        self._volume_check = (self._volume_check + 1) % 5
         self._panel.root.after(100, self._tick)
+
+    async def _volume_level(self):
+        return self.engine.read_volume()
+
+    def _volume_read(self, future):
+        from .volume import airplay_to_scalar
+
+        if self.engine.status.state == PlaybackState.IDLE or not self.config.link_windows_volume:
+            return
+        db = future.result()
+        label = f"{airplay_to_scalar(db):.0%}" if db is not None else "App only"
+        self._panel.volume_text.configure(text=label)
+
+    def set_volume_link(self, enabled):
+        async def apply():
+            self.engine.set_volume_link(enabled)
+
+        def finished(future):
+            self._refresh()
+            future.result()
+
+        self._submit(apply(), finished)
 
     def _on_status_change(self, _status: ReceiverStatus):
         self._post(self._refresh)
@@ -313,6 +349,7 @@ class AirdowsTrayApp:
         from ctypes import windll
 
         windll.user32.SetProcessDPIAware()
+        set_app_id()
         self._panel = ReceiverPanel(self, render_tray_icon(size=128))
         self._icon = pystray.Icon(
             "Airdows", icon=render_tray_icon(), title="Starting Airdows…", menu=self._build_menu()
@@ -328,6 +365,7 @@ class AirdowsTrayApp:
             self._panel.root.mainloop()
         finally:
             self._icon.stop()
+            self.media.close()
             self._panel.root.destroy()
             try:
                 asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop).result(timeout=10)

@@ -32,6 +32,15 @@ def decode_cover(data: bytes, size: int) -> Image.Image | None:
         return None
 
 
+def prepare_cover(data: bytes, size: int) -> tuple[Image.Image, bytes] | None:
+    cover = decode_cover(data, max(256, size))
+    if cover is None:
+        return None
+    buf = io.BytesIO()
+    cover.save(buf, format="PNG")
+    return cover.resize((size, size), Image.Resampling.LANCZOS), buf.getvalue()
+
+
 def record_icon(size: int) -> Image.Image:
     image = Image.new("RGB", (256, 256), MINT)
     pen = ImageDraw.Draw(image)
@@ -119,6 +128,7 @@ class MiniPlayer:
         self.note = panel.text(body, "", 9, color=MUTED)
         self.note.pack(anchor="w", pady=(3, 0))
         self.art = None
+        self.png = None
         self.photo = None
         self.loading = False
         self.busy = False
@@ -132,6 +142,7 @@ class MiniPlayer:
         self.artist.configure(text=_fit(self.artist, artist, self.width))
         if status.artwork is not self.art:
             self.art = status.artwork
+            self.png = None
             self.photo = None
             self.cover.configure(image=self.placeholder)
             self._load_art()
@@ -150,11 +161,12 @@ class MiniPlayer:
             if self.art is not data:
                 self._load_art()
                 return
-            if not future.cancelled() and not future.exception() and (image := future.result()):
+            if not future.cancelled() and not future.exception() and (result := future.result()):
+                image, self.png = result
                 self.photo = ImageTk.PhotoImage(image)
                 self.cover.configure(image=self.photo)
 
-        self.app._submit(asyncio.to_thread(decode_cover, data, self.size), ready)
+        self.app._submit(asyncio.to_thread(prepare_cover, data, self.size), ready)
 
     def refresh_controls(self):
         engine = self.app.engine

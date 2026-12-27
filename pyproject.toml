@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airdows"
-version = "0.5.0"
+version = "0.6.0"
 description = "An AirPlay audio receiver for the Windows system tray"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -25,6 +25,13 @@ dependencies = [
     "pillow>=10.0.0",
     "pylibairplay>=0.2.0",
     "pystray>=0.19.5",
+    "pycaw>=20260927; sys_platform == 'win32'",
+    "winrt-runtime==3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Foundation==3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections==3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Media==3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Media.Interop==3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams==3.2.1; sys_platform == 'win32'",
     "sounddevice>=0.4.6",
     "zeroconf>=0.132.0",
 ]

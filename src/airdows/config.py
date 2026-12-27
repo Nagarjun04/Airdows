@@ -65,6 +65,7 @@ class AirdowsConfig:
     latency_offset_ms: int = 0
     buffer_ms: int = 180
     master_volume: float = 1.0
+    link_windows_volume: bool = True
     pin_code: str = "3939"
     require_pin: bool = False
     enable_ptp: bool = True
