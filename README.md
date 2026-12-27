@@ -7,15 +7,19 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 [![Windows tests](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml/badge.svg)](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
 
-**[Download Airdows.exe for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
+**[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
 ## Install on Windows
 
-1. Download [Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) on a Windows x64 PC. Python and the audio libraries are included.
-2. Save it in a folder you want to keep. Double-click **Airdows.exe** and wait for **Ready**. No installer or separate Bonjour setup is needed.
-3. To update, choose **Quit** from the tray, replace the executable in the same folder, and open it again. Your speaker name and settings are stored separately.
+1. Download [AirdowsSetup.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe) for Windows 10 or 11 x64. Python and the audio libraries are included.
+2. If Airdows is already running, choose **Quit** from the tray. Open **AirdowsSetup.exe**, follow the wizard and choose **Install**. Setup shows progress and adds Airdows to your Start menu. The desktop shortcut is optional.
+3. Launch Airdows and wait for **Ready**. Updates use the same installer. To uninstall, quit Airdows and choose **Airdows → Uninstall** in **Settings → Apps → Installed apps** or **Control Panel → Programs and Features**.
 
-The executable is unsigned. Windows may display a publisher warning. You can verify the file by running `Get-FileHash .\Airdows.exe -Algorithm SHA256` in its folder and comparing the result with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt).
+Setup installs for your Windows account. Uninstall leaves speaker preferences, pairing data and logs in `%APPDATA%\Airdows`. It removes the installed app’s sign-in entry. Firewall rules you approved separately may remain.
+
+The optional [portable Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) runs directly without an uninstall entry. When switching from portable, quit the old copy and start the installed version from Start. If you previously enabled automatic startup, turn it off in the old copy first. Both versions share your settings. You can delete the old portable file once the installed copy works.
+
+Both downloads are **unsigned**. Windows may display a publisher or SmartScreen warning. Compare `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
 
 <details>
 <summary>Optional installation with Python</summary>
@@ -27,7 +31,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.2.2/airdows-0.2.2-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.3.0/airdows-0.3.0-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -53,7 +57,13 @@ After a restart, open Airdows again before connecting. To start it automatically
 - Buffered AAC and real-time ALAC playback tested over Wi-Fi from an iPhone on v0.2.2. Automated tests also cover PCM, classic RAOP, pause, track changes, and reconnects.
 - Windows audio through WASAPI, with DirectSound and MME fallback where available.
 
-This project focuses on audio. Video, screen mirroring, Spotify Connect, and synchronized multiroom playback are outside its scope. Protected content, some older encrypted streams, and some seek or timing behavior may be unsupported.
+This project focuses on audio. Video, screen mirroring and Spotify Connect are outside its scope. Some protected content, older encrypted streams and seek behavior may be unsupported.
+
+## Playing on two PCs
+
+Install the same version on both PCs, give them different speaker names and start with **Sync offset** at **0 ms** on both. When your iPhone lets you select both receivers, use the same AirPlay session. **Sender clock active** means Airdows is scheduling playback from the sender’s timing information and compensating for the audio driver’s reported delay. If a matching clock is unavailable, playback uses local buffering.
+
+If you hear an echo, open **Sync offset** on the PC you hear **first**. Increase it by 5 ms at a time, then fine-tune in 1 ms steps. Leave the slower PC at 0 ms. Try built-in or wired speakers while testing. Two-PC sync is experimental and has been tested with simulated clocks. Wireless speakers, different drivers and Wi-Fi conditions can still introduce delay.
 
 ## Troubleshooting
 
@@ -70,7 +80,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.2.2.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.3.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
