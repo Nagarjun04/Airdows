@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import base64
-import os
 import subprocess
 import sys
-from pathlib import Path
 
-
-def _powershell() -> str:
-    return str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe")
+from .powershell import powershell, run_script
 
 
 def build_firewall_ps_command(port: int = 7000, python_exe: str | None = None) -> str:
@@ -32,18 +28,6 @@ foreach ($protocol in 'TCP','UDP') {{
 }}"""
 
 
-def _run_script(script: str, timeout: int) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [_powershell(), "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=timeout,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        check=False,
-    )
-
-
 def is_public_network(address: str) -> bool | None:
     """Check the active adapter without changing its profile."""
     import ipaddress
@@ -51,7 +35,7 @@ def is_public_network(address: str) -> bool | None:
     if sys.platform != "win32" or address == "127.0.0.1":
         return None
     try:
-        result = _run_script(
+        result = run_script(
             f"$idx = (Get-NetIPAddress -IPAddress '{ipaddress.IPv4Address(address)}').InterfaceIndex\n"
             "(Get-NetConnectionProfile -InterfaceIndex $idx).NetworkCategory.ToString()",
             12,
@@ -68,7 +52,7 @@ def check_firewall_rules() -> bool:
     if sys.platform != "win32":
         return False
     try:
-        result = _run_script(
+        result = run_script(
             "(Get-NetFirewallRule -Name Airdows-TCP,Airdows-UDP -Enabled True "
             "-ErrorAction SilentlyContinue | Measure-Object).Count",
             12,
@@ -85,9 +69,9 @@ def request_firewall_setup(port: int = 7000, python_exe: str | None = None) -> b
     script = build_firewall_ps_command(port, python_exe)
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
-        result = _run_script(
+        result = run_script(
             "$ErrorActionPreference = 'Stop'\n"
-            f"$p = Start-Process -FilePath '{_powershell()}' -WindowStyle Hidden -Verb RunAs "
+            f"$p = Start-Process -FilePath '{powershell()}' -WindowStyle Hidden -Verb RunAs "
             f"-ArgumentList '-NoProfile -NonInteractive -EncodedCommand {encoded}' -Wait -PassThru\n"
             "exit $p.ExitCode",
             120,

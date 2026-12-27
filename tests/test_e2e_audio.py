@@ -18,6 +18,7 @@ from airdows.config import AirdowsConfig
 from airdows.crypto import SecureChannel, Tag, control_channel_keys, tlv_decode, tlv_encode
 from airdows.crypto.hap import FLAG_TRANSIENT
 from airdows.crypto.srp import WIDTH, G, N
+from airdows.protocol import AudioCodec
 from airdows.windows.tray import render_tray_icon
 
 
@@ -90,7 +91,7 @@ class _RecordingPlayer:
         self.started = True
         return self.rate
 
-    def enqueue(self, pcm: np.ndarray) -> None:
+    def enqueue(self, pcm: np.ndarray, timestamp, clock, quality) -> None:
         self.chunks.append(pcm.copy())
 
     def set_volume_db(self, volume_db: float) -> None:
@@ -314,6 +315,88 @@ def test_tray_icon_renders_all_states() -> None:
         img = render_tray_icon(st, size=64)
         assert img.size == (64, 64)
         assert img.mode == "RGBA"
+
+
+@pytest.mark.parametrize("initial_format", [1 << 21, 1 << 22])
+async def test_buffered_lossless_and_format_changes_reach_output_intact(initial_format):
+    engine = AirdowsEngine(AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False))
+    # Use the real queue and callback, with a simulated 48 kHz device.
+    player = engine.player
+    player._sample_rate = 48000
+    samples = np.arange(352, dtype=np.int32) * 43271 - 8000000
+    samples[:4] = [-(1 << 23), -1, 1, (1 << 23) - 1]
+    planes = np.stack([samples, samples[::-1]])
+    encoder = av.CodecContext.create("alac", "w")
+    encoder.sample_rate = 48000
+    encoder.layout = "stereo"
+    encoder.format = "s32p"
+    encoder.open()
+    frame = av.AudioFrame.from_ndarray(planes << 8, format="s32p", layout="stereo")
+    frame.sample_rate = 48000
+    (packet,) = encoder.encode(frame) + encoder.encode(None)
+    alac = bytes(packet)
+
+    aac = av.CodecContext.create("aac", "w")
+    aac.sample_rate = 44100
+    aac.layout = "stereo"
+    aac.format = "fltp"
+    aac.open()
+    silence = av.AudioFrame.from_ndarray(np.zeros((2, 1024), np.float32), format="fltp", layout="stereo")
+    silence.sample_rate = 44100
+    encoded = aac.encode(silence) + aac.encode(None)
+    with (
+        patch("airdows.discovery.AirPlayAdvertiser.start"),
+        patch("airdows.discovery.AirPlayAdvertiser.stop"),
+        patch.object(player, "start", return_value=48000) as opened,
+    ):
+        port = await engine.start()
+        reader, control = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            body = plistlib.dumps(
+                {"streams": [{"type": 103, "audioFormat": initial_format}]}, fmt=plistlib.FMT_BINARY
+            )
+            control.write(
+                f"SETUP / RTSP/1.0\r\nCSeq: 1\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+            )
+            status, _, response = await _read_rtsp_response(reader)
+            assert status == 200
+            data_port = plistlib.loads(response)["streams"][0]["dataPort"]
+            _, audio = await asyncio.open_connection("127.0.0.1", data_port)
+            first = [(0x15000000, alac, 352)] * 36
+            middle = [(0x16000000, bytes(p), 1024) for p in encoded]
+            packets = first + middle + [(0x15000000, alac, 352)]
+            stamp = 0
+            for seq, (ssrc, payload, count) in enumerate(packets):
+                header = struct.pack(">HIII", len(payload) + 14, 0x80000000 | seq, stamp, ssrc)
+                audio.write(header + payload)
+                stamp += count
+            await audio.drain()
+            audio.close()
+            await audio.wait_closed()
+            async with asyncio.timeout(3):
+                while engine._packets < len(packets):
+                    await asyncio.sleep(0.01)
+            opened.assert_called_once()
+            out = np.empty((352, 2), np.float32)
+            for _ in first:
+                player._audio_callback(out, len(out), None, None)
+                assert np.array_equal(out * (1 << 23), planes.T)
+            q = player.playing_quality
+            assert (q.codec, q.sample_rate, q.bit_depth) == (AudioCodec.ALAC, 48000, 24)
+            assert q.input_kbps == round(len(alac) * 8 * 48 / 352)
+            assert q.output_kbps == 3072
+            player._audio_callback(out, len(out), None, None)
+            assert player.playing_quality.codec == AudioCodec.AAC_LC
+            assert player.playing_quality.sample_rate == 44100
+            rest = np.empty((player._queued_frames, 2), np.float32)
+            player._audio_callback(rest, len(rest), None, None)
+            assert np.array_equal(rest[-352:] * (1 << 23), planes.T)
+            assert player.playing_quality.codec == AudioCodec.ALAC
+            assert player.playing_quality.input_kbps is None
+        finally:
+            control.close()
+            await engine.stop()
+        assert player.playing_quality is None
 
 
 @pytest.mark.asyncio

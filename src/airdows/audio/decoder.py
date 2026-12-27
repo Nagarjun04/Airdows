@@ -9,6 +9,7 @@ import av
 import numpy as np
 
 from ..protocol.session import AudioCodec, AudioStreamConfig
+from .quality import PayloadMeter
 
 log = logging.getLogger("airdows.audio.decoder")
 
@@ -89,6 +90,8 @@ class AudioDecoder:
     def __init__(self, cfg: AudioStreamConfig, target_sample_rate: int = 44100) -> None:
         self.cfg = cfg
         self.target_sample_rate = target_sample_rate
+        self.meter = PayloadMeter(cfg, target_sample_rate)
+        self._input_frames = self._output_frames = 0
         self._codec_ctx: av.CodecContext | None = None
         self._resampler: av.AudioResampler | None = None
         self._init_decoder()
@@ -139,7 +142,19 @@ class AudioDecoder:
         self._codec_ctx = ctx
         self._resampler = self._make_resampler()
 
+    @property
+    def pending_samples(self) -> int:
+        """Source frames retained by the resampler, in the sender's RTP timebase."""
+        return self._input_frames - round(
+            self._output_frames * self.cfg.sample_rate / self.target_sample_rate
+        )
+
     def decode(self, payload: bytes) -> np.ndarray:
+        pcm = self._decode(payload)
+        self._output_frames += len(pcm)
+        return pcm
+
+    def _decode(self, payload: bytes) -> np.ndarray:
         """Decode one frame payload into a contiguous ``(samples, 2)`` float32 array."""
         if not payload:
             return np.empty((0, 2), dtype=np.float32)
@@ -156,6 +171,12 @@ class AudioDecoder:
             return np.empty((0, 2), dtype=np.float32)
 
         chunks: list[np.ndarray] = []
+        samples = sum(
+            round(frame.samples * self.cfg.sample_rate / (frame.sample_rate or self.cfg.sample_rate))
+            for frame in frames
+        )
+        self.meter.record(len(payload), samples)
+        self._input_frames += samples
         for frame in frames:
             for resampled in self._resampler.resample(frame):
                 arr = resampled.to_ndarray()
@@ -210,6 +231,7 @@ class AudioDecoder:
                 np.frombuffer(payload[:usable], dtype=">i2").astype(np.float32) / 32768.0
             ).reshape(-1, channels)
 
+        self._input_frames += len(samples)
         if channels == 1:
             samples = np.repeat(samples, 2, axis=1)
         elif channels > 2:

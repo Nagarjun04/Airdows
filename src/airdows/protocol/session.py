@@ -10,7 +10,7 @@ import plistlib
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -125,6 +125,38 @@ def _format_defaults(audio_format: int) -> tuple[int, int, int]:
     if 26 <= bit <= 32:
         return (16000, 24000, 16000, 24000, 48000, 44100, 48000)[bit - 26], 1, 16
     return (48000 if bit in (20, 21, 23, 25) else 44100, 2, 24 if bit in (19, 21) else 16)
+
+
+def buffered_format(cfg: AudioStreamConfig, ssrc: int) -> AudioStreamConfig:
+    """A buffered sender can change formats without another SETUP.
+
+    For the four advertised stereo formats the high byte of SSRC is the
+    audioFormat bit index. Leave ordinary RTP identifiers alone.
+    """
+    if cfg.stream_type != STREAM_TYPE_BUFFERED or ssrc not in (
+        0x12000000,
+        0x15000000,
+        0x16000000,
+        0x17000000,
+    ):
+        return cfg
+    fmt = 1 << (ssrc >> 24)
+    codec = _codec_from_audio_format(fmt, None)
+    rate, channels, depth = _format_defaults(fmt)
+    if (cfg.codec, cfg.sample_rate, cfg.channels) == (codec, rate, channels) and (
+        codec != AudioCodec.ALAC or cfg.bit_depth == depth
+    ):
+        return cfg
+    return replace(
+        cfg,
+        codec=codec,
+        sample_rate=rate,
+        channels=channels,
+        bit_depth=depth,
+        samples_per_frame=352 if codec == AudioCodec.ALAC else 1024,
+        fmtp=[],
+        asc=b"",
+    )
 
 
 class AirPlayControlSession:
@@ -358,17 +390,18 @@ class AirPlayControlSession:
         codec = AudioCodec.ALAC
         fmtp_ints: list[int] = []
         sample_rate = 44100
+        bit_depth = 16
         channels = 2
         spf = 352
         for raw_line in sdp.splitlines():
             line = raw_line.strip()
             if line.startswith("a=rtpmap:"):
-                if "L16" in line:
+                pcm_format = re.search(r"\bL(16|24)/(\d+)(?:/(\d+))?", line, re.I)
+                if pcm_format:
                     codec = AudioCodec.PCM
-                    pcm_format = re.search(r"L16/(\d+)(?:/(\d+))?", line)
-                    if pcm_format:
-                        sample_rate = int(pcm_format.group(1))
-                        channels = int(pcm_format.group(2) or 1)
+                    bit_depth = int(pcm_format.group(1))
+                    sample_rate = int(pcm_format.group(2))
+                    channels = int(pcm_format.group(3) or 1)
                 elif "AppleLossless" in line:
                     codec = AudioCodec.ALAC
                 elif "mpeg4-generic" in line or "MP4A" in line.upper():
@@ -388,11 +421,19 @@ class AirPlayControlSession:
                 return RtspResponse(461, "Unsupported Transport")
             elif line.startswith("i="):
                 self._client_name = line[2:].strip() or self._client_name
-        if not 8000 <= sample_rate <= 192000 or channels not in (1, 2) or not 1 <= spf <= 8192:
+        if codec == AudioCodec.ALAC and len(fmtp_ints) >= 3:
+            bit_depth = fmtp_ints[2]
+        if (
+            not 8000 <= sample_rate <= 192000
+            or channels not in (1, 2)
+            or bit_depth not in (16, 24)
+            or not 1 <= spf <= 8192
+        ):
             return RtspResponse(415, "Unsupported Media Type")
         self._raop_stream_cfg = AudioStreamConfig(
             codec=codec,
             sample_rate=sample_rate,
+            bit_depth=bit_depth,
             channels=channels,
             samples_per_frame=spf,
             fmtp=fmtp_ints,
@@ -483,6 +524,8 @@ class AirPlayControlSession:
             stream_id = int(stream.get("streamID", idx + 1))
             scid = int(stream.get("streamConnectionID", 0) or 0)
             audio_fmt = int(stream.get("audioFormat", 0) or 0)
+            if audio_fmt and (audio_fmt.bit_count() != 1 or not 4 <= audio_fmt <= 1 << 32):
+                return RtspResponse(415, "Unsupported Media Type")
             codec = _codec_from_audio_format(audio_fmt, stream.get("ct"))
             log.info(
                 "Audio setup type=%d audioFormat=%#x ct=%s codec=%s",

@@ -51,6 +51,7 @@ def test_descriptor_txt_and_info_plist() -> None:
     assert raop_txt[b"sr"] == b"44100"
 
     info = desc.info_plist()
+    assert info["supportedFormats"] == {"audioStream": 0x40000, "bufferStream": 0xE40000}
     assert info["name"] == "Desk Audio"
     assert info["displays"] == []
     assert isinstance(info["txtAirPlay"], bytes)

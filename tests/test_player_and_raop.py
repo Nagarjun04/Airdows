@@ -10,6 +10,35 @@ import pytest
 from airdows.app import AirdowsEngine
 from airdows.audio.player import AudioPlayer, airplay_db_to_gain, list_wasapi_output_devices
 from airdows.config import AirdowsConfig
+from airdows.protocol import AirPlayControlSession, AudioCodec, RtspRequest
+
+
+@pytest.mark.parametrize(
+    "sdp,codec",
+    [
+        (b"a=rtpmap:96 L24/48000/2\r\n", AudioCodec.PCM),
+        (
+            b"a=rtpmap:96 AppleLossless\r\na=fmtp:96 352 0 24 40 10 14 2 255 0 0 48000\r\n",
+            AudioCodec.ALAC,
+        ),
+    ],
+)
+async def test_classic_24_bit_negotiation(sdp, codec):
+    cfg = AirdowsConfig()
+    session = AirPlayControlSession(cfg.ensure_identity(), cfg.device_id, dict)
+    response = await session.handle(RtspRequest("ANNOUNCE", "/", "RTSP/1.0", {}, sdp))
+    assert response.status == 200
+    fmt = session._raop_stream_cfg
+    assert (fmt.codec, fmt.sample_rate, fmt.channels, fmt.bit_depth) == (codec, 48000, 2, 24)
+
+
+async def test_unsupported_surround_is_not_mislabeled_as_stereo_lossless():
+    cfg = AirdowsConfig()
+    session = AirPlayControlSession(cfg.ensure_identity(), cfg.device_id, dict)
+    body = plistlib.dumps({"streams": [{"type": 103, "audioFormat": 1 << 39}]})
+    response = await session.handle(RtspRequest("SETUP", "/", "RTSP/1.0", {}, body))
+    assert response.status == 415
+    assert not session.has_audio
 
 
 def test_airplay_db_to_gain_curve() -> None:

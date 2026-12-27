@@ -159,6 +159,11 @@ class ReceiverDescriptor:
 
     def info_plist(self) -> dict:
         """Build the binary plist returned by ``GET /info``."""
+        # The RAOP TXT defaults describe classic playback. AirPlay 2 senders
+        # discover buffered lossless support separately in GET /info.
+        alac_44100_16 = 1 << 18
+        alac_48000_24 = 1 << 21
+        aac_stereo = (1 << 22) | (1 << 23)
         txt_bytes = bytearray()
         for k, v in self.airplay_txt().items():
             entry = k + b"=" + v
@@ -176,6 +181,10 @@ class ReceiverDescriptor:
             "pk": self.public_key,
             "statusFlags": self.status_flags,
             "features": self.features,
+            "supportedFormats": {
+                "audioStream": alac_44100_16,
+                "bufferStream": alac_44100_16 | alac_48000_24 | aac_stereo,
+            },
             "keepAliveLowPower": True,
             "keepAliveSendStatsAsBody": True,
             "txtAirPlay": bytes(txt_bytes),

@@ -4,9 +4,71 @@ import numpy as np
 import pytest
 
 from airdows.audio.decoder import AudioDecoder
-from airdows.audio.player import AudioPlayer
+from airdows.audio.player import AudioPlayer, _correct_drift
+from airdows.audio.quality import PayloadMeter
 from airdows.protocol.rtp import AudioJitterBuffer, AudioPacket
 from airdows.protocol.session import AudioCodec, AudioStreamConfig
+from airdows.windows.panel import quality_lines
+
+
+@pytest.mark.parametrize("slew", [-1, 1])
+def test_drift_correction_preserves_high_frequencies(slew):
+    # Quadrature channels reveal phase-dependent gain loss at every sample.
+    phase = np.arange(512 - slew) * (2 * np.pi * 19000 / 44100)
+    source = np.column_stack([np.sin(phase), np.cos(phase)]).astype(np.float32)
+    output = np.empty((512, 2), dtype=np.float32)
+    _correct_drift(source, output)
+    assert np.array_equal(output[[0, -1]], source[[0, -1]])
+    assert np.max(abs(np.linalg.norm(output, axis=1) - 1)) < 0.0001
+
+
+def test_payload_meter_uses_media_duration_and_ignores_bad_packets():
+    meter = PayloadMeter(AudioStreamConfig(AudioCodec.AAC_LC, sample_rate=48000), 44100)
+    meter.record(99999, 0)
+    assert meter.quality.input_kbps is None
+    for _ in range(6):
+        meter.record(600, 1000)
+        meter.record(400, 1000)
+    first = meter.quality
+    assert first.input_kbps == 192
+    assert first.output_kbps == 2822
+    assert first.bit_depth is None
+    for _ in range(48):
+        meter.record(250, 1000)
+    assert meter.quality.input_kbps == 96
+    assert first.input_kbps == 192
+    title, source, output = quality_lines(first)
+    assert "Lossless" not in title and "AAC-LC" in source and "192 kbps" in source
+    assert "2,822 kbps" in output and "44.1 kHz" in output
+
+
+def test_quality_follows_playback_instead_of_the_newest_queued_track():
+    player = AudioPlayer(buffer_ms=40)
+    first = PayloadMeter(AudioStreamConfig(AudioCodec.PCM, bit_depth=24), 48000).quality
+    second = PayloadMeter(AudioStreamConfig(AudioCodec.AAC_LC), 48000).quality
+    assert first.input_kbps == 2117 and first.output_kbps == 3072
+    block = np.zeros((2048, 2), np.float32)
+    player.enqueue(block, quality=first)
+    player.enqueue(block, quality=second)
+    assert player.playing_quality is None
+    player._audio_callback(block.copy(), len(block), None, None)
+    assert player.playing_quality == first
+    player.set_paused(True)
+    assert player.playing_quality is None
+    player.set_paused(False)
+    player._audio_callback(block.copy(), len(block), None, None)
+    assert player.playing_quality == second
+    player.flush()
+    assert player.playing_quality is None
+
+
+def test_resampler_pending_samples_track_output_time():
+    decoder = AudioDecoder(AudioStreamConfig(AudioCodec.PCM), 48000)
+    out = 0
+    for i in range(64):
+        timestamp = i * 352 - decoder.pending_samples
+        assert abs(timestamp - out * 44100 / 48000) <= 0.5
+        out += len(decoder.decode(bytes(352 * 4)))
 
 
 @pytest.mark.parametrize("source,target,hz", [(44100, 48000, 19000), (48000, 44100, 23000)])

@@ -100,6 +100,7 @@ class AirdowsTrayApp:
             self.check_network()
         if self._panel.sync_state != (self.engine.player.sync_active, self.config.latency_offset_ms):
             self._panel.refresh_sync()
+        self._panel.refresh_quality()
         self._panel.root.after(100, self._tick)
 
     def _on_status_change(self, _status: ReceiverStatus):

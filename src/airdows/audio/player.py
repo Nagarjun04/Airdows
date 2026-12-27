@@ -13,8 +13,31 @@ import numpy as np
 import sounddevice as sd
 
 from ..protocol.timing import PlaybackClock, PtpClockService
+from .quality import AudioQuality
 
 log = logging.getLogger("airdows.audio.player")
+_BLOCK_SIZE = 512
+
+
+def _drift_filter(slew: int) -> np.ndarray:
+    """Phase in one sample of clock correction without dulling high frequencies."""
+    taps = 64
+    pad = (taps - 1 + slew) // 2
+    phases = np.linspace(pad, pad - slew, _BLOCK_SIZE - 2 * pad)
+    weights = np.sinc(np.arange(taps) - phases[:, None]) * np.kaiser(taps, 9)
+    return (weights / weights.sum(axis=1, keepdims=True)).astype(np.float32)
+
+
+_FILTERS = {slew: _drift_filter(slew) for slew in (-1, 1)}
+
+
+def _correct_drift(source: np.ndarray, target: np.ndarray) -> None:
+    weights = _FILTERS[len(target) - len(source)]
+    pad = (len(target) - len(weights)) // 2
+    target[:pad] = source[:pad]
+    target[-pad:] = source[-pad:]
+    windows = np.lib.stride_tricks.sliding_window_view(source, weights.shape[1], axis=0)
+    np.einsum("nct,nt->nc", windows, weights, out=target[pad:-pad])
 
 
 @dataclass(frozen=True)
@@ -126,6 +149,7 @@ class _Block:
     pcm: np.ndarray
     timestamp: int
     clock: PlaybackClock | None
+    quality: AudioQuality | None
     pos: int = 0
 
 
@@ -146,12 +170,14 @@ class AudioPlayer:
 
         self._lock = threading.Lock()
         self._queue: deque[_Block] = deque()
+        self._drift_buffer = np.empty((_BLOCK_SIZE + 1, 2), dtype=np.float32)
         self._queued_frames = 0
         self._nudge = 0
         self._first_audio_ns = 0
         self._filtered_error = 0.0
         self._output_latency = 0.0
         self.sync_active = False
+        self.playing_quality: AudioQuality | None = None
         self._stream: sd.OutputStream | None = None
         self._sample_rate = 44100
         self._airplay_gain = 1.0
@@ -186,6 +212,8 @@ class AudioPlayer:
     def set_paused(self, paused: bool) -> None:
         with self._lock:
             self._paused = paused
+            if paused:
+                self.playing_quality = None
 
     def buffer_full(self) -> bool:
         """Let buffered senders build extra headroom without delaying playback."""
@@ -214,7 +242,7 @@ class AudioPlayer:
                     device=device_idx,
                     channels=2,
                     dtype="float32",
-                    blocksize=512,
+                    blocksize=_BLOCK_SIZE,
                     latency="low",
                     callback=self._audio_callback,
                 )
@@ -222,7 +250,7 @@ class AudioPlayer:
                 self._stream = stream
                 latency = getattr(stream, "latency", 0)
                 self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
-                self._sample_rate = int(candidate_rate)
+                self._sample_rate = round(stream.samplerate)
                 self._fade = self._gain_ramp(self._sample_rate)
                 self._started = True
                 self._prebuffering = True
@@ -257,7 +285,13 @@ class AudioPlayer:
         _, rate = resolve_output_device(device_name)
         return rate
 
-    def enqueue(self, pcm: np.ndarray, timestamp: int = 0, clock: PlaybackClock | None = None) -> None:
+    def enqueue(
+        self,
+        pcm: np.ndarray,
+        timestamp: int = 0,
+        clock: PlaybackClock | None = None,
+        quality: AudioQuality | None = None,
+    ) -> None:
         """Queue decoded float32 stereo PCM frames for playback."""
         if pcm.size == 0:
             return
@@ -265,7 +299,7 @@ class AudioPlayer:
         with self._lock:
             if not self._queue:
                 self._first_audio_ns = time.monotonic_ns()
-            self._queue.append(_Block(pcm, timestamp, clock))
+            self._queue.append(_Block(pcm, timestamp, clock, quality))
             self._queued_frames += len(pcm)
             # Prevent runaway latency buildup on clock drift.
             while self._queued_frames > max_frames and len(self._queue) > 1:
@@ -276,6 +310,7 @@ class AudioPlayer:
         """Drop all queued audio immediately (e.g., on seek or track skip)."""
         with self._lock:
             self._queue.clear()
+            self.playing_quality = None
             self._nudge = 0
             self._filtered_error = 0.0
             self._applied_gain = None
@@ -335,6 +370,7 @@ class AudioPlayer:
             take = min(count - read, len(head.pcm) - head.pos)
             if output is not None:
                 output[read : read + take] = head.pcm[head.pos : head.pos + take]
+                self.playing_quality = head.quality
             head.pos += take
             read += take
             self._queued_frames -= take
@@ -347,7 +383,9 @@ class AudioPlayer:
         head = self._queue[0]
         if not head.clock:
             return None
-        deadline = head.clock.deadline_ns(head.timestamp, now_ns)
+        deadline = head.clock.deadline_ns(
+            head.timestamp, now_ns, head.quality.sample_rate if head.quality else None
+        )
         if deadline is None:
             return None
         latency = self._output_latency
@@ -365,7 +403,10 @@ class AudioPlayer:
         now = time.monotonic_ns()
         outdata.fill(0.0)
         with self._lock:
+            if self._prebuffering:
+                self.playing_quality = None
             if self._paused or not self._queue:
+                self.playing_quality = None
                 if not self._queue:
                     self._prebuffering = True
                     self.sync_active = False
@@ -423,17 +464,10 @@ class AudioPlayer:
             start = max(0, error)
             count = frames - start
             target = outdata[start:]
-            if slew and count > 2 and self._queued_frames >= count - slew:
-                # Stretch or compress one frame over a short crossfade.
-                source = np.empty((count - slew, 2), dtype=np.float32)
+            if slew and count == _BLOCK_SIZE and self._queued_frames >= count - slew:
+                source = self._drift_buffer[: count - slew]
                 self._read(len(source), source)
-                if slew > 0:
-                    target[0], target[-1] = source[0], source[-1]
-                    mix = np.arange(1, count - 1, dtype=np.float32)[:, None] / (count - 1)
-                    target[1:-1] = source[1:] * (1 - mix) + source[:-1] * mix
-                else:
-                    mix = np.arange(count, dtype=np.float32)[:, None] / (count - 1)
-                    target[:] = source[:-1] * (1 - mix) + source[1:] * mix
+                _correct_drift(source, target)
             elif self._read(count, target) < count:
                 self._prebuffering = True
             self._apply_gain(target)

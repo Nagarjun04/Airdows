@@ -16,7 +16,7 @@ from .protocol import (
     ReceiverCallbacks,
     TrackMetadata,
 )
-from .protocol.session import STREAM_TYPE_BUFFERED, STREAM_TYPE_REALTIME
+from .protocol.session import STREAM_TYPE_BUFFERED, STREAM_TYPE_REALTIME, buffered_format
 
 log = logging.getLogger("airdows.app")
 
@@ -100,18 +100,30 @@ class AirdowsEngine:
         with self._decoder_lock:
             if self._decoder is None or self._active_cfg is not cfg:
                 return
+            # Buffered streams can change codec between tracks while keeping
+            # the same TCP connection. Preserve queued audio and the open DAC.
+            current = self._decoder
+            fmt = buffered_format(current.cfg, pkt.ssrc)
+            if fmt is not current.cfg:
+                self._decoder = AudioDecoder(fmt, current.target_sample_rate)
+                tail = current.flush()
+                if tail.size:
+                    delay = round(len(tail) * current.cfg.sample_rate / current.target_sample_rate)
+                    self.player.enqueue(tail, pkt.timestamp - delay, cfg.clock, current.meter.quality)
+                self.status.codec_name = fmt.codec.name
+                log.info("Buffered audio switched to %s at %d Hz", fmt.codec.name, fmt.sample_rate)
+            # The first resampled block is shorter while the filter fills up.
+            # Subsequent blocks start a little before the packet timestamp.
+            timestamp = pkt.timestamp - self._decoder.pending_samples
             pcm = self._decoder.decode(pkt.payload)
             self._packets += 1
             if pcm.size > 0:
-                if cfg.clock:
-                    self.player.enqueue(pcm, pkt.timestamp, cfg.clock)
-                else:
-                    self.player.enqueue(pcm)
+                self.player.enqueue(pcm, timestamp, cfg.clock, self._decoder.meter.quality)
                 if not self._decoded:
-                    log.info("Decoded %s audio and queued it for Windows playback", cfg.codec.name)
+                    log.info("Decoded %s audio and queued it for Windows playback", fmt.codec.name)
                     self._decoded = True
             elif not self._decoded and self._packets == 30:
-                log.warning("Received 30 audio packets without decoded samples (%s)", cfg.codec.name)
+                log.warning("Received 30 audio packets without decoded samples (%s)", fmt.codec.name)
         if (
             pcm.size
             and self.status.state == PlaybackState.PAUSED
@@ -135,7 +147,7 @@ class AirdowsEngine:
             if self._decoder and self._active_cfg:
                 if self._active_cfg.clock:
                     self._active_cfg.clock.anchor = None
-                self._decoder = AudioDecoder(self._active_cfg, self._decoder.target_sample_rate)
+                self._decoder = AudioDecoder(self._decoder.cfg, self._decoder.target_sample_rate)
 
     def _on_rate(self, playing: bool) -> None:
         self.player.set_paused(not playing)
@@ -164,8 +176,8 @@ class AirdowsEngine:
     def switch_output_device(self, device_name: str | None) -> None:
         with self._decoder_lock:
             new_rate = self.player.switch_device(device_name)
-            if self._active_cfg is not None:
-                self._decoder = AudioDecoder(self._active_cfg, target_sample_rate=new_rate)
+            if self._active_cfg is not None and self._decoder is not None:
+                self._decoder = AudioDecoder(self._decoder.cfg, target_sample_rate=new_rate)
                 if self._active_cfg.stream_type == STREAM_TYPE_BUFFERED:
                     self.player.set_paused(self.status.state == PlaybackState.PAUSED)
         self.config.output_device = device_name

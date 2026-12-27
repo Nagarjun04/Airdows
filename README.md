@@ -62,6 +62,18 @@ For automatic startup, check **Start with Windows in the tray** in the main wind
 
 This project focuses on audio. Video, screen mirroring and Spotify Connect are outside its scope. Some protected content, older encrypted streams and seek behavior may be unsupported.
 
+## Audio quality
+
+During playback the connection instructions give way to a live quality readout. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
+
+- **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
+- **Output** shows the stereo 32-bit floating-point PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
+- **Rate** tells you when the Windows output uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
+
+Airdows advertises 16-bit/44.1 kHz ALAC and buffered 24-bit/48 kHz ALAC alongside AAC stereo. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
+
+For **Dolby Atmos**, open **Audio details** to see which spatial sound modes Windows reports for your output and which one is active. Choose **Open Sound settings**, select the device, and check [Spatial sound](https://support.microsoft.com/en-us/windows/hardware/drivers/how-to-turn-on-spatial-sound-in-windows). Dolby Access may be required. Airdows delivers stereo to Windows. It does not decode or pass through native Atmos objects or turn a stereo song into an Atmos mix.
+
 ## Playing on two PCs
 
 Install the same version on both PCs, give them different speaker names and start with **Sync offset** at **0 ms** on both. When your iPhone lets you select both receivers, use the same AirPlay session. **Sender clock active** means Airdows is scheduling playback from the sender’s timing information and compensating for the audio driver’s reported delay. If a matching clock is unavailable, playback uses local buffering.

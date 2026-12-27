@@ -18,7 +18,27 @@ from airdows.discovery import AirPlayAdvertiser, detect_local_ipv4_addresses
 from airdows.protocol import AirPlayServer, ReceiverCallbacks, RtspMessageParser
 from airdows.protocol.rtp import AudioPacketDecryptor, BufferedAudioTcpServer, RealtimeAudioUdpServer
 from airdows.windows.autostart import default_launch_command
+from airdows.windows.spatial import spatial_status
 from airdows.windows.tray import AirdowsTrayApp
+
+
+def test_spatial_status_distinguishes_supported_from_active_and_respects_named_output():
+    endpoints = """[
+        {"name":"Desk","default":true,"active":"Off","dolby":["DolbyAtmosForSpeakers"]},
+        {"name":"Headset","default":false,"active":"DolbyAtmosForHeadphones","dolby":["DolbyAtmosForHeadphones"]}
+    ]"""
+    with (
+        patch("airdows.windows.spatial.sys.platform", "win32"),
+        patch(
+            "airdows.windows.spatial.run_script", return_value=Mock(stdout=endpoints, returncode=0)
+        ) as run,
+    ):
+        status = spatial_status(None)
+        assert "Off" in status and "Speakers" in status
+        assert "Dolby Atmos for Headphones" in spatial_status("Headset")
+        assert "Check spatial sound" in spatial_status("unknown")
+        run.return_value.stdout = "No data"
+        assert "Check spatial sound" in spatial_status(None)
 
 
 def test_default_output_uses_wasapi_host_not_mme():
@@ -88,7 +108,7 @@ def test_audio_retries_matching_output_when_wasapi_fails():
     ):
         failed = Mock()
         failed.start.side_effect = sd.PortAudioError("Unavailable")
-        good = Mock()
+        good = Mock(samplerate=48000)
         output.side_effect = [failed, failed, good]
         player = AudioPlayer("Headphones")
         assert player.start() == 48000

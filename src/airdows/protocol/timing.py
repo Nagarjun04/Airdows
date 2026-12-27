@@ -283,7 +283,7 @@ class PlaybackClock:
         elif kind == 0x54 and isinstance(self.service, NtpTimingServer):
             self.anchor = (rtp, _ntp_ns(stamp), 0)
 
-    def deadline_ns(self, timestamp: int, now_ns: int) -> int | None:
+    def deadline_ns(self, timestamp: int, now_ns: int, sample_rate: int | None = None) -> int | None:
         anchor = self.anchor
         if anchor is None:
             return None
@@ -295,4 +295,5 @@ class PlaybackClock:
         if offset is None:
             return None
         delta = ((timestamp - rtp + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-        return network_ns - offset + delta * _NS // self.rate
+        # Old and new formats can coexist in the output queue during a track change.
+        return network_ns - offset + delta * _NS // (sample_rate or self.rate)
