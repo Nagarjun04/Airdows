@@ -2,7 +2,7 @@
 
 The [MIT license](../LICENSE) covers the Airdows source. The Python package contains Airdows code and declares dependencies in [pyproject.toml](../pyproject.toml). Pip installs those libraries separately.
 
-| Project | Role | License listed by the package used for 0.3.0 |
+| Project | Role | License listed by the package used for 0.3.1 |
 | --- | --- | --- |
 | [PyAV](https://pypi.org/project/av/) | Decoding and resampling through FFmpeg | BSD-3-Clause |
 | [cryptography](https://pypi.org/project/cryptography/) | Pairing and stream protection | Apache-2.0 or BSD-3-Clause |
@@ -18,10 +18,10 @@ The app uses Windows APIs, Tk, and the installed Bonjour service when available.
 
 ## Windows installer and portable release
 
-The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.0/AirdowsSetup.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
+The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.1/AirdowsSetup.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
 
-- [Notices and license texts](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.0/THIRD-PARTY-NOTICES.txt)
-- [Corresponding build sources](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.0/Airdows-0.3.0-build-sources.zip)
+- [Notices and license texts](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.1/THIRD-PARTY-NOTICES.txt)
+- [Corresponding build sources](https://github.com/Nagarjun04/Airdows/releases/download/v0.3.1/Airdows-0.3.1-build-sources.zip)
 - [Rebuild or replace a library](../packaging/README.md)
 
 Developer builds can include a different set of binaries. Check the notices and sources against the actual packages before redistributing a custom build.
