@@ -189,7 +189,7 @@ class AirPlayControlSession:
         self.bind = bind
         self.local_ip = local_ip
         self.peer_ip = peer_ip
-        self._ptp = ptp
+        self.ptp = ptp
         self._clock_service: PtpClockService | NtpTimingServer | None = None
 
         self.secure: SecureChannel | None = None
@@ -449,8 +449,8 @@ class AirPlayControlSession:
             self._timing_server = NtpTimingServer(self.bind)
             self._timing_port = await self._timing_server.start()
 
-        use_ptp = timing_protocol == "PTP" and self._ptp is not None
-        self._clock_service = self._ptp if use_ptp else None
+        use_ptp = timing_protocol == "PTP" and self.ptp is not None
+        self._clock_service = self.ptp if use_ptp else None
         return {
             "eventPort": self._event_port,
             "timingPort": 0 if use_ptp else self._timing_port,

@@ -303,9 +303,21 @@ class ReceiverPanel:
         check()
 
     def refresh_sync(self):
-        self.sync_state = (self.app.engine.player.sync_active, self.app.config.latency_offset_ms)
-        active, offset = self.sync_state
-        self.timing.configure(text="Sender clock active" if active else "Speaker timing")
+        server = self.app.engine.server
+        active = self.app.engine.player.sync_active
+        offset = self.app.config.latency_offset_ms
+        state = (active, offset, server.on_hotspot, server.ptp_available)
+        if state == getattr(self, "sync_state", None):
+            return
+        self.sync_state = state
+        mode = "PTP" if server.ptp_available else "NTP"
+        if server.on_hotspot:
+            label = "Hotspot · NTP"
+        elif active:
+            label = "Sender clock active"
+        else:
+            label = f"Speaker timing · {mode}"
+        self.timing.configure(text=label)
         self.delay.configure(text=f"Sync offset   ·   {offset} ms")
 
     def adjust_delay(self):

@@ -303,10 +303,12 @@ class AirPlayAdvertiser:
             ", ".join(self._active_addresses),
         )
 
-    async def update(self, descriptor: ReceiverDescriptor) -> None:
+    async def update(self, descriptor: ReceiverDescriptor, addresses: list[str] | None = None) -> None:
         """Re-register mDNS records cleanly after rename or config change."""
         async with self._lock:
             self.descriptor = descriptor
+            if addresses is not None:
+                self._addresses = addresses
             await self.stop()
             await self.start()
 

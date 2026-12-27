@@ -14,7 +14,7 @@ import sounddevice as sd
 from airdows.audio.player import AudioPlayer, resolve_output_device
 from airdows.config import AirdowsConfig, normalize_speaker_name
 from airdows.crypto import PairingError, PairSetupServer, Tag, tlv_encode
-from airdows.discovery import AirPlayAdvertiser, detect_local_ipv4_addresses
+from airdows.discovery import AirPlayAdvertiser, Feature, detect_local_ipv4_addresses, format_features
 from airdows.protocol import AirPlayServer, ReceiverCallbacks, RtspMessageParser
 from airdows.protocol.rtp import AudioPacketDecryptor, BufferedAudioTcpServer, RealtimeAudioUdpServer
 from airdows.windows.autostart import default_launch_command
@@ -230,6 +230,121 @@ async def _send(conn, method, body=None):
     size = int(head.split(b"Content-Length: ")[1].split(b"\r\n")[0])
     payload = await reader.readexactly(size)
     return int(head.split()[1]), plistlib.loads(payload) if payload else {}
+
+
+async def _start_test_ptp(service):
+    service.active = True
+    return True
+
+
+async def test_hotspot_round_trip_republishes_timing_and_negotiates_on_existing_control_connection():
+    cfg = AirdowsConfig(port=0)
+    server = AirPlayServer(cfg)
+    home = (["192.168.1.5"], False)
+    phone = (["172.20.10.4"], True)
+
+    with (
+        patch("airdows.protocol.server._network_snapshot", return_value=phone) as snapshot,
+        patch("airdows.protocol.server.PtpClockService.start", _start_test_ptp),
+        patch.object(AirPlayAdvertiser, "start") as advertise,
+    ):
+        port = await server.start()
+        conn = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            await server._refresh_network()
+            assert advertise.await_count == 1
+            for network in (phone, home, phone, home):
+                snapshot.return_value = network
+                await server._refresh_network()
+                hotspot = network[1]
+                assert cfg.enable_ptp  # The preference is never overwritten by network changes.
+                assert server.on_hotspot == hotspot
+                assert server.ptp_available == (not hotspot)
+                _, info = await _send(conn, "GET")
+                assert bool(info["features"] & Feature.SUPPORTS_PTP) == (not hotspot)
+                assert info["supportedFormats"]["bufferStream"] & (1 << 21)
+                flags = format_features(info["features"]).encode()
+                airplay, raop = server._advertiser._build_services()
+                assert airplay.properties[b"features"] == raop.properties[b"ft"] == flags
+                assert airplay.parsed_addresses() == network[0]
+                _, result = await _send(conn, "SETUP", {"timingProtocol": "PTP"})
+                assert (result["timingPort"] > 0) == hotspot
+            assert advertise.await_count == 4
+        finally:
+            conn[1].close()
+            await server.stop()
+        assert not server.ptp_available
+
+
+async def test_changing_network_releases_previous_audio_owner():
+    server = AirPlayServer(AirdowsConfig(port=0, enable_ptp=False))
+    setup = {"streams": [{"type": 103, "audioFormat": 1 << 23}]}
+    with (
+        patch(
+            "airdows.protocol.server._network_snapshot", return_value=(["127.0.0.1"], False)
+        ) as snapshot,
+        patch.object(AirPlayAdvertiser, "start"),
+    ):
+        port = await server.start()
+        sender = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            assert (await _send(sender, "SETUP", setup))[0] == 200
+            assert server._owner is not None
+            snapshot.return_value = (["172.20.10.4"], True)
+            await server._refresh_network()
+            assert await asyncio.wait_for(sender[0].read(), 2) == b""
+            replacement = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                assert (await _send(replacement, "SETUP", setup))[0] == 200
+            finally:
+                replacement[1].close()
+        finally:
+            sender[1].close()
+            await server.stop()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_same_address_mode_change_and_manual_ptp_disable(enabled):
+    cfg = AirdowsConfig(port=0, enable_ptp=enabled)
+    server = AirPlayServer(cfg)
+    addresses = ["172.20.10.4"]
+    with (
+        patch("airdows.protocol.server._network_snapshot", return_value=(addresses, True)) as snapshot,
+        patch("airdows.protocol.server.PtpClockService.start", _start_test_ptp),
+        patch.object(AirPlayAdvertiser, "start"),
+    ):
+        await server.start()
+        try:
+            assert server.on_hotspot
+            assert not server.ptp_available
+            snapshot.return_value = (addresses, False)
+            await server._refresh_network()
+            assert not server.on_hotspot
+            assert server.ptp_available == enabled
+        finally:
+            await server.stop()
+
+
+async def test_ptp_port_conflict_retries_and_republishes_only_after_success():
+    server = AirPlayServer(AirdowsConfig(port=0))
+    with (
+        patch("airdows.protocol.server._network_snapshot", return_value=(["192.168.1.2"], False)),
+        patch("airdows.protocol.server.PtpClockService.start", return_value=False) as start,
+        patch.object(AirPlayAdvertiser, "start") as advertise,
+    ):
+        await server.start()
+        try:
+            assert not server.build_descriptor().enable_ptp
+            await server._refresh_network()
+            start.assert_awaited_once()
+            server._retry_ptp_at = 0
+
+            with patch("airdows.protocol.server.PtpClockService.start", _start_test_ptp):
+                await server._refresh_network()
+            assert server.build_descriptor().enable_ptp
+            assert advertise.await_count == 2
+        finally:
+            await server.stop()
 
 
 async def test_idle_probe_and_second_client_do_not_interrupt_music():

@@ -9,11 +9,17 @@ import time
 
 from ..config import AirdowsConfig
 from ..discovery import AirPlayAdvertiser, ReceiverDescriptor, detect_local_ipv4_addresses
+from ..windows.hotspot import is_iphone_hotspot
 from .rtsp import RtspMessageParser, RtspRequest, RtspResponse
 from .session import AirPlayControlSession, ReceiverCallbacks
 from .timing import PtpClockService
 
 log = logging.getLogger("airdows.protocol.server")
+
+
+def _network_snapshot(bind: str) -> tuple[list[str], bool]:
+    addresses = detect_local_ipv4_addresses() if bind == "0.0.0.0" else [bind]
+    return addresses, is_iphone_hotspot(addresses[0])
 
 
 class AirPlayServer:
@@ -26,6 +32,10 @@ class AirPlayServer:
         self.callbacks = callbacks or ReceiverCallbacks()
 
         self._ptp: PtpClockService | None = None
+        self.on_hotspot = False
+        self._network_lock = asyncio.Lock()
+        self._published: tuple[list[str], bool, bool] | None = None
+        self._retry_ptp_at = 0.0
         self._advertiser: AirPlayAdvertiser | None = None
         self._tcp_server: asyncio.Server | None = None
         self._clients: dict[asyncio.StreamWriter, asyncio.Task] = {}
@@ -44,7 +54,7 @@ class AirPlayServer:
             public_key=pk,
             port=self.config.port,
             require_pin=self.config.require_pin,
-            enable_ptp=bool(self.config.enable_ptp and (self._ptp is None or self._ptp.active)),
+            enable_ptp=self.ptp_available,
             enable_raop=self.config.enable_raop,
         )
 
@@ -59,10 +69,6 @@ class AirPlayServer:
             raise
 
     async def _start(self) -> int:
-        if self.config.enable_ptp:
-            self._ptp = PtpClockService(self.config.bind_address)
-            await self._ptp.start()
-
         self._tcp_server = await asyncio.start_server(
             self._handle_control_client,
             self.config.bind_address,
@@ -71,11 +77,9 @@ class AirPlayServer:
         bound_port = self._tcp_server.sockets[0].getsockname()[1]
         self.config.port = bound_port
 
-        addresses = None if self.config.bind_address == "0.0.0.0" else [self.config.bind_address]
-        self._advertiser = AirPlayAdvertiser(self.build_descriptor(), addresses)
-        await self._advertiser.start()
+        await self._refresh_network()
         self._running = True
-        if addresses is None:
+        if self.config.bind_address == "0.0.0.0":
             self._monitor = asyncio.create_task(self._monitor_network())
         log.info(
             "Airdows listening on %s:%d as '%s'",
@@ -89,24 +93,66 @@ class AirPlayServer:
     def address(self) -> str:
         return self._advertiser.address if self._advertiser else "127.0.0.1"
 
+    @property
+    def ptp_available(self) -> bool:
+        return self._ptp is not None and self._ptp.active
+
+    async def _refresh_network(self, *, force: bool = False) -> None:
+        """Use one route snapshot for the timing service, /info and both Bonjour records."""
+        async with self._network_lock:
+            addresses, hotspot = await asyncio.to_thread(_network_snapshot, self.config.bind_address)
+            self.on_hotspot = hotspot
+            previous = self._published
+            if previous is None or previous[:2] != (addresses, hotspot):
+                self._retry_ptp_at = 0.0
+
+            if self.config.enable_ptp and not hotspot:
+                if not self.ptp_available and time.monotonic() >= self._retry_ptp_at:
+                    self._ptp = PtpClockService(self.config.bind_address)
+                    if not await self._ptp.start():
+                        self._retry_ptp_at = time.monotonic() + 30
+            elif self._ptp is not None:
+                await self._ptp.stop()
+                self._ptp = None
+
+            current = (addresses, hotspot, self.ptp_available)
+            if current == previous and not force:
+                return
+            if previous and previous[0][0] != addresses[0]:
+                # A phone that changed networks cannot tear down its old stream.
+                # Release that connection so it cannot hold the player for 120s.
+                for writer in list(self._clients):
+                    local = writer.get_extra_info("sockname")
+                    if local and local[0] == previous[0][0] and local[0] not in addresses:
+                        writer.close()
+
+            self._published = None  # Retry on the next poll if registration fails.
+            descriptor = self.build_descriptor()
+            if self._advertiser is None:
+                self._advertiser = AirPlayAdvertiser(descriptor, addresses)
+                await self._advertiser.start()
+            else:
+                await self._advertiser.update(descriptor, addresses)
+            self._published = current
+            log.info(
+                "Timing available: %s%s",
+                "PTP" if self.ptp_available else "NTP",
+                " (iPhone hotspot)" if hotspot else "",
+            )
+
     async def _monitor_network(self) -> None:
         """Re-register the receiver after a Wi-Fi change or coming out of sleep."""
-        retry = False
         while self._running:
-            await asyncio.sleep(8)
+            await asyncio.sleep(5)
             try:
-                addresses = await asyncio.to_thread(detect_local_ipv4_addresses)
-                if retry or self.address != addresses[0]:
-                    await self.update_advertisement()
-                    retry = False
+                await self._refresh_network()
             except Exception:
-                retry = True
                 log.exception("Could not refresh discovery. Will retry.")
 
     async def update_advertisement(self) -> None:
         """Refresh mDNS advertisement after renaming the speaker or changing settings."""
         if self._advertiser is not None:
-            await self._advertiser.update(self.build_descriptor())
+            await self._refresh_network(force=True)
 
     async def serve_forever(self) -> None:
         """Start and run until cancelled."""
@@ -137,6 +183,7 @@ class AirPlayServer:
         if self._advertiser is not None:
             await self._advertiser.stop()
             self._advertiser = None
+        self._published = None
 
         if self._tcp_server is not None:
             self._tcp_server.close()
@@ -162,6 +209,8 @@ class AirPlayServer:
             async with self._setup_lock:
                 if self._owner not in (None, session):
                     return RtspResponse(453, "Not Enough Bandwidth")
+                # A connection can outlive an advertisement or timing change.
+                session.ptp = self._ptp if self.ptp_available else None
                 try:
                     return await session.handle(req)
                 finally:
@@ -210,7 +259,6 @@ class AirPlayServer:
             bind=self.config.bind_address,
             local_ip=local_ip,
             peer_ip=peer_ip,
-            ptp=self._ptp if self._ptp and self._ptp.active else None,
         )
         parser = RtspMessageParser()
         secure = None

@@ -1,10 +1,43 @@
 """Tests for configuration persistence, mDNS TXT records, and Windows helpers."""
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from airdows.config import AirdowsConfig
 from airdows.discovery import AirPlayAdvertiser, Feature, ReceiverDescriptor, format_features
 from airdows.windows.firewall import build_firewall_ps_command
+from airdows.windows.hotspot import is_iphone_hotspot
+
+
+@pytest.mark.parametrize(
+    "address, prefix, route, expected",
+    [
+        ("172.20.10.2", 28, (7, "172.20.10.1"), True),
+        ("172.20.10.14", 28, (7, "172.20.10.1"), True),
+        ("172.20.10.4", 24, (7, "172.20.10.1"), False),
+        ("172.20.10.4", 28, (8, "172.20.10.1"), False),
+        ("172.20.10.4", 28, (7, "172.20.10.9"), False),
+        ("172.20.10.4", 28, None, False),
+        ("172.20.10.4", 28, OSError("adapter removed"), False),
+        ("172.20.10.1", 28, (7, "172.20.10.1"), False),
+        ("172.20.10.15", 28, (7, "172.20.10.1"), False),
+        ("192.168.1.4", 24, (7, "192.168.1.1"), False),
+    ],
+)
+def test_iphone_hotspot_requires_matching_active_wifi_route(
+    monkeypatch, address, prefix, route, expected
+):
+    monkeypatch.setattr("airdows.windows.hotspot.sys.platform", "win32")
+    lookup = Mock(side_effect=route) if isinstance(route, OSError) else Mock(return_value=route)
+    monkeypatch.setattr("airdows.windows.hotspot._wifi_gateway", lookup)
+    ip = SimpleNamespace(ip=address, network_prefix=prefix)
+    monkeypatch.setattr(
+        "airdows.windows.hotspot.ifaddr.get_adapters", lambda: [SimpleNamespace(index=7, ips=[ip])]
+    )
+    assert is_iphone_hotspot(address) is expected
 
 
 def test_config_roundtrip_and_identity(tmp_path: Path) -> None:

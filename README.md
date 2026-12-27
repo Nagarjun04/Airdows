@@ -76,6 +76,10 @@ For **Dolby Atmos**, open **Audio details** to see which spatial sound modes Win
 
 ## Playing on two PCs
 
+**iPhone Personal Hotspot** uses NTP timing automatically. Every five seconds, Airdows checks whether the active Windows Wi-Fi route uses gateway `172.20.10.1` and subnet `172.20.10.0/28`. It does not read your Wi-Fi name. A network with the same settings can also match. On regular Wi-Fi, Airdows makes PTP available again for multi-speaker sync when its ports are free. If playback stops during a network change, select the speaker again in AirPlay.
+
+The panel shows **Hotspot · NTP** on a matching hotspot. If you previously set `enable_ptp` to `false` in `config.json`, that keeps NTP on all networks. Set it to `true` with Airdows closed to restore automatic switching.
+
 Install the same version on both PCs, give them different speaker names and start with **Sync offset** at **0 ms** on both. When your iPhone lets you select both receivers, use the same AirPlay session. **Sender clock active** means Airdows is scheduling playback from the sender’s timing information and compensating for the audio driver’s reported delay. If a matching clock is unavailable, playback uses local buffering.
 
 If you hear an echo, open **Sync offset** on the PC you hear **first**. Increase it by 5 ms at a time, then fine-tune in 1 ms steps. Leave the slower PC at 0 ms. Try built-in or wired speakers while testing. Two-PC sync is experimental and has been tested with simulated clocks. Wireless speakers, different drivers and Wi-Fi conditions can still introduce delay.
