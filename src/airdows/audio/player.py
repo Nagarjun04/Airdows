@@ -155,6 +155,11 @@ class AudioPlayer:
         self._stream: sd.OutputStream | None = None
         self._sample_rate = 44100
         self._airplay_gain = 1.0
+        self._applied_gain: float | None = None
+        self._ramp_position = 0
+        self._ramp_start = 1.0
+        self._ramp_target = 1.0
+        self._fade = self._gain_ramp(self._sample_rate)
         self._prebuffering = True
         self._started = False
         self._paused = False
@@ -183,9 +188,9 @@ class AudioPlayer:
             self._paused = paused
 
     def buffer_full(self) -> bool:
-        """Limit decoding ahead for fast, buffered TCP senders."""
+        """Let buffered senders build extra headroom without delaying playback."""
         with self._lock:
-            return self._queued_frames >= self._target_prebuffer_frames() + self._sample_rate // 4
+            return self._queued_frames >= self._target_prebuffer_frames() + self._sample_rate * 3 // 4
 
     def start(self, preferred_rate: int = 44100) -> int:
         """Prefer the Windows device mix rate and resample decoded audio to match."""
@@ -218,6 +223,7 @@ class AudioPlayer:
                 latency = getattr(stream, "latency", 0)
                 self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
                 self._sample_rate = int(candidate_rate)
+                self._fade = self._gain_ramp(self._sample_rate)
                 self._started = True
                 self._prebuffering = True
                 log.info(
@@ -272,6 +278,8 @@ class AudioPlayer:
             self._queue.clear()
             self._nudge = 0
             self._filtered_error = 0.0
+            self._applied_gain = None
+            self._ramp_position = 0
             self.sync_active = False
             self._queued_frames = 0
             self._prebuffering = True
@@ -291,6 +299,33 @@ class AudioPlayer:
     def _target_prebuffer_frames(self) -> int:
         total_ms = min(2000, self.buffer_ms + self.latency_offset_ms)
         return int(self._sample_rate * (total_ms / 1000.0))
+
+    @staticmethod
+    def _gain_ramp(rate: int) -> np.ndarray:
+        # Prepare the 5 ms transition outside the Windows audio callback.
+        return np.linspace(0, 1, max(2, round(rate * 0.005)), dtype=np.float32)[:, None]
+
+    def _apply_gain(self, samples: np.ndarray) -> None:
+        gain = min(1.0, self._airplay_gain * self.master_volume)
+        previous = self._applied_gain
+        if previous is not None and previous != gain:
+            if not self._ramp_position or self._ramp_target != gain:
+                self._ramp_target = gain
+                self._ramp_start = previous
+                self._ramp_position = 0
+            count = min(len(samples), len(self._fade) - self._ramp_position)
+            ramp = self._fade[self._ramp_position : self._ramp_position + count]
+            delta = gain - self._ramp_start
+            samples[:count] *= self._ramp_start + delta * ramp
+            self._ramp_position += count
+            if self._ramp_position < len(self._fade):
+                self._applied_gain = self._ramp_start + delta * float(ramp[-1, 0])
+                return
+            samples = samples[count:]
+        self._ramp_position = 0
+        if gain != 1.0:
+            samples *= gain
+        self._applied_gain = gain
 
     def _read(self, count: int, output: np.ndarray | None = None) -> int:
         """Consume frames from the queue. No output means discard late samples."""
@@ -401,4 +436,4 @@ class AudioPlayer:
                     target[:] = source[:-1] * (1 - mix) + source[1:] * mix
             elif self._read(count, target) < count:
                 self._prebuffering = True
-            target *= min(1.0, self._airplay_gain * self.master_volume)
+            self._apply_gain(target)

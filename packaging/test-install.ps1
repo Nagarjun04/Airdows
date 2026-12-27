@@ -34,6 +34,8 @@ foreach ($task in @('', '/TASKS=desktopicon')) {
     }
     Write-Output "Verified Airdows $version, shortcuts, install directory and uninstall registration"
 }
+& .\.venv\Scripts\python.exe packaging\check_relaunch.py $app
+if ($LASTEXITCODE) { throw 'Installed app relaunch failed' }
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
 Invoke-SetupTest $app '--list-devices'
 if (!(Test-Path $runKey)) { New-Item -Path $runKey | Out-Null }

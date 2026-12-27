@@ -10,6 +10,7 @@ from PIL import ImageTk
 
 from ..app import PlaybackState
 from ..audio import list_wasapi_output_devices
+from .autostart import is_autostart_enabled
 
 PAPER = "#f8faf9"
 INK = "#152824"
@@ -56,6 +57,23 @@ class ReceiverPanel:
         self.timing.pack(side="left")
         self.delay = self.button(sync_row, "", self.adjust_delay, link=True)
         self.delay.pack(side="right")
+        self.autostart = tk.BooleanVar(root)
+        tk.Checkbutton(
+            self.row(8),
+            text="Start with Windows in the tray",
+            variable=self.autostart,
+            command=lambda: self.app.set_autostart(self.autostart.get()),
+            font=("Segoe UI", 10),
+            bg=PAPER,
+            fg=INK,
+            selectcolor=PAPER,
+            activebackground=PAPER,
+            activeforeground=ACCENT,
+            cursor="hand2",
+            padx=4,
+            highlightthickness=0,
+            anchor="w",
+        ).pack(anchor="w")
         self.text(self.row(20), "Connect your iPhone", 11, True).pack(anchor="w")
         for n, step in enumerate(
             (
@@ -128,11 +146,14 @@ class ReceiverPanel:
 
     def show(self):
         self.root.deiconify()
-        self.root.lift()
-        self.root.focus_force()
+        window = self.root.grab_current() or self.root
+        window.lift()
+        window.focus_force()
+        self.autostart.set(is_autostart_enabled())
         self.app.check_network()
 
     def refresh(self):
+        self.autostart.set(is_autostart_enabled())
         st = self.app.engine.status
         self.speaker.configure(text=self.app.config.speaker_name)
         self.badge.configure(text=self.app.status_text())

@@ -45,7 +45,9 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.
 3. Select **Output** in Airdows to choose speakers or headphones. Use **Hide to tray** to keep listening. Closing the window also leaves the receiver running. Choose **Quit** to disconnect.
 
-After a restart, open Airdows again before connecting. To start it automatically, right-click the tray icon and enable **Start with Windows**. The same menu has **Sync offset** and **Refresh discovery**.
+Open Airdows from Start or your desktop shortcut at any time. If it’s already in the tray, the same window reopens while your stream continues. **Quit** stops the receiver.
+
+For automatic startup, check **Start with Windows in the tray** in the main window or **Start with Windows** in the tray menu. Airdows will start hidden when you sign in to Windows. Uncheck either option to return to manual startup.
 
 > [!IMPORTANT]
 > Airdows accepts audio without a PIN by default. Anyone who can reach the receiver may be able to play audio. Use a trusted network and avoid exposing the app to the internet. See [Security](SECURITY.md) for the network and privacy details.
@@ -56,6 +58,7 @@ After a restart, open Airdows again before connecting. To start it automatically
 - Discovery through Apple Bonjour if installed, with a built-in Zeroconf fallback.
 - Buffered AAC and real-time ALAC playback tested over Wi-Fi from an iPhone on v0.2.2. Automated tests also cover PCM, classic RAOP, pause, track changes, and reconnects.
 - Windows audio through WASAPI, with DirectSound and MME fallback where available.
+- Higher-quality sample rate conversion when Windows and the sender use different rates, smooth volume changes and additional buffering for brief Wi-Fi delays.
 
 This project focuses on audio. Video, screen mirroring and Spotify Connect are outside its scope. Some protected content, older encrypted streams and seek behavior may be unsupported.
 

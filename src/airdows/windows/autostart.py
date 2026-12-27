@@ -51,7 +51,7 @@ def set_autostart_enabled(
     import winreg
 
     try:
-        with winreg.OpenKey(
+        with winreg.CreateKeyEx(
             winreg.HKEY_CURRENT_USER,
             RUN_KEY_PATH,
             0,

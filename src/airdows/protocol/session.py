@@ -66,6 +66,11 @@ class AudioStreamConfig:
     stream_type: int = STREAM_TYPE_REALTIME
     clock: PlaybackClock | None = field(default=None, repr=False, compare=False)
 
+    @property
+    def reorder_wait(self) -> int:
+        """Allow about 80 ms for retransmits, bounded for unusual packet sizes."""
+        return max(2, min(32, round(0.080 * self.sample_rate / self.samples_per_frame)))
+
 
 @dataclass
 class ReceiverCallbacks:
@@ -541,6 +546,7 @@ class AirPlayControlSession:
                     peer_ip=self.peer_ip,
                     peer_control_port=int(stream.get("controlPort") or 0),
                     on_sync=cfg.clock.receive_sync if cfg.clock else None,
+                    reorder_wait=cfg.reorder_wait,
                 )
                 data_port, ctrl_port = await srv.start()
                 stream_resp = {
@@ -599,6 +605,7 @@ class AirPlayControlSession:
             peer_ip=self.peer_ip,
             peer_control_port=int(transport_ports.get("control_port", "0")),
             on_sync=cfg.clock.receive_sync if cfg.clock else None,
+            reorder_wait=cfg.reorder_wait,
         )
         data_port, ctrl_port = await srv.start()
         await self._begin_audio(srv, cfg, 1)

@@ -17,6 +17,7 @@ from ..audio import list_wasapi_output_devices
 from ..config import AirdowsConfig, normalize_speaker_name
 from .autostart import is_autostart_enabled, set_autostart_enabled
 from .firewall import is_public_network, request_firewall_setup
+from .instance import TrayInstance
 from .panel import ReceiverPanel
 
 log = logging.getLogger("airdows.windows.tray")
@@ -43,8 +44,9 @@ def render_tray_icon(state: PlaybackState = PlaybackState.IDLE, size: int = 64) 
 class AirdowsTrayApp:
     """Run all UI changes on the Tk thread, keeping audio and discovery independent."""
 
-    def __init__(self, config: AirdowsConfig) -> None:
+    def __init__(self, config: AirdowsConfig, *, instance: TrayInstance | None = None) -> None:
         self.config = config
+        self._instance = instance
         self._loop = asyncio.new_event_loop()
         self.engine = AirdowsEngine(config, on_status_change=self._on_status_change)
         self._icon: pystray.Icon | None = None
@@ -82,6 +84,8 @@ class AirdowsTrayApp:
 
     def _tick(self):
         try:
+            if self._instance and self._instance.take_show_request():
+                self._panel.show()
             while True:
                 fn, args = self._queue.get_nowait()
                 fn(*args)
@@ -191,7 +195,10 @@ class AirdowsTrayApp:
         self._refresh()
 
     def _toggle_autostart(self):
-        if not set_autostart_enabled(not is_autostart_enabled()):
+        self.set_autostart(not is_autostart_enabled())
+
+    def set_autostart(self, enabled):
+        if not set_autostart_enabled(enabled):
             self._panel.error("Windows could not update the sign-in setting.")
         self._refresh()
 

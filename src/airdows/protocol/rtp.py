@@ -223,6 +223,7 @@ class RealtimeAudioUdpServer:
         peer_ip: str | None = None,
         peer_control_port: int = 0,
         on_sync: Callable[[bytes], None] | None = None,
+        reorder_wait: int = 6,
     ) -> None:
         self.decryptor = decryptor
         self.on_packet = on_packet
@@ -235,7 +236,7 @@ class RealtimeAudioUdpServer:
         self._expected: int | None = None
         self._data_transport: asyncio.DatagramTransport | None = None
         self._ctrl_transport: asyncio.DatagramTransport | None = None
-        self.jitter = AudioJitterBuffer()
+        self.jitter = AudioJitterBuffer(max_reorder_wait=reorder_wait)
         self._pending_raw: list[bytes] | None = None
 
     def defer_until_key_ready(self) -> None:

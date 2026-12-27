@@ -9,10 +9,6 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
-from .app import AirdowsEngine
-from .audio import list_wasapi_output_devices
-from .config import AirdowsConfig, default_config_dir
-
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -42,10 +38,28 @@ def main(argv: list[str] | None = None, *, force_cli: bool = False) -> None:
     tray = not (
         args.no_tray or force_cli or args.list_devices or args.print_firewall or sys.platform != "win32"
     )
+    if not tray:
+        _run(parser, args)
+        return
+
+    # Check before importing the audio backend, writing settings or binding sockets.
+    from .windows.instance import TrayInstance
+
+    with TrayInstance() as instance:
+        if not instance.primary:
+            if not args.background:
+                instance.request_show()
+            return
+        _run(parser, args, instance)
+
+
+def _run(parser, args, instance=None) -> None:
+    from .config import AirdowsConfig, default_config_dir
+
     handlers = []
     if sys.stderr is not None:
         handlers.append(logging.StreamHandler())
-    if tray:
+    if instance is not None:
         folder = default_config_dir()
         folder.mkdir(parents=True, exist_ok=True)
         handlers.append(
@@ -58,6 +72,8 @@ def main(argv: list[str] | None = None, *, force_cli: bool = False) -> None:
     )
 
     if args.list_devices:
+        from .audio import list_wasapi_output_devices
+
         for dev in list_wasapi_output_devices():
             tag = " (default)" if dev.is_default else ""
             print(f"[{dev.index}] {dev.name} - {dev.hostapi} @ {dev.default_samplerate}Hz{tag}")
@@ -84,7 +100,9 @@ def main(argv: list[str] | None = None, *, force_cli: bool = False) -> None:
         return
 
     config.save()
-    if not tray:
+    if instance is None:
+        from .app import AirdowsEngine
+
         engine = AirdowsEngine(config)
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(engine.serve_forever())
@@ -92,7 +110,7 @@ def main(argv: list[str] | None = None, *, force_cli: bool = False) -> None:
 
     from .windows.tray import AirdowsTrayApp
 
-    AirdowsTrayApp(config).run(background=args.background)
+    AirdowsTrayApp(config, instance=instance).run(background=args.background)
 
 
 def cli_main() -> None:

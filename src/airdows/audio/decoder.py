@@ -93,13 +93,28 @@ class AudioDecoder:
         self._resampler: av.AudioResampler | None = None
         self._init_decoder()
 
+    def _make_resampler(self) -> av.AudioResampler:
+        if self.cfg.sample_rate != self.target_sample_rate:
+            # Keep the filter state between packets. A longer filter reduces
+            # high-frequency image/alias energy at 44.1 <-> 48 kHz.
+            try:
+                return av.AudioResampler(
+                    format="flt",
+                    layout="stereo",
+                    rate=self.target_sample_rate,
+                    options={"filter_size": "96", "cutoff": "0.97", "kaiser_beta": "10"},
+                    threads=1,
+                )
+            except TypeError:
+                # Older supported PyAV versions lack the filter options argument.
+                log.debug("Using the default PyAV resampling filter")
+        return av.AudioResampler(format="flt", layout="stereo", rate=self.target_sample_rate)
+
     def _init_decoder(self) -> None:
         if self.cfg.codec == AudioCodec.PCM:
             self._codec_ctx = None
-            if self.cfg.sample_rate != self.target_sample_rate or self.cfg.channels != 2:
-                self._resampler = av.AudioResampler(
-                    format="flt", layout="stereo", rate=self.target_sample_rate
-                )
+            if self.cfg.sample_rate != self.target_sample_rate:
+                self._resampler = self._make_resampler()
             return
 
         codec_name = {
@@ -122,7 +137,7 @@ class AudioDecoder:
 
         ctx.open()
         self._codec_ctx = ctx
-        self._resampler = av.AudioResampler(format="flt", layout="stereo", rate=self.target_sample_rate)
+        self._resampler = self._make_resampler()
 
     def decode(self, payload: bytes) -> np.ndarray:
         """Decode one frame payload into a contiguous ``(samples, 2)`` float32 array."""
