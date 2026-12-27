@@ -51,6 +51,12 @@ On machines without an audio endpoint, use `-m "not hardware"` with pytest. The 
 
 For playback changes, try connecting, pausing, resuming, disconnecting, and reconnecting from a phone. For packaging changes, quit any running copy from `dist`, run `.\build.ps1`, and launch `dist\Airdows.exe`.
 
+## Update the website
+
+GitHub Pages serves [the download page](https://nagarjun04.github.io/Airdows/) from [docs/](docs/) on main. Run `python -m http.server 8080 --bind 127.0.0.1 --directory docs` from the repository root and open [the local preview](http://127.0.0.1:8080/). The page uses plain HTML, CSS and JavaScript. Fonts and their license files live in `docs/assets`.
+
+When publishing a new Windows build, update the release links, version, file size and SHA-256 together in `docs/index.html`. The download is pinned to the version shown so that it always matches the displayed checksum.
+
 ## Send a pull request
 
 Keep each pull request focused. Describe the problem, your change, and the checks you ran. Include a regression test for a bug fix when possible. Use synthetic audio and fictional device names in tests. Keep personal logs, private keys, network captures, and media out of the repository.

@@ -7,7 +7,7 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 [![Windows tests](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml/badge.svg)](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
 
-**[Download Airdows.exe for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe)** · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
+**[Download Airdows.exe for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
 ## Install on Windows
 
