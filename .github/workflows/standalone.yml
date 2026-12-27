@@ -41,8 +41,21 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           path: build/media
-      - name: Package the executable, license notices and sources
+      - name: Prepare pinned Inno Setup compiler on the runner
+        run: |
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          $dir = "$env:RUNNER_TEMP\InnoSetup"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') {
+              throw 'Inno Setup checksum mismatch'
+          }
+          $p = Start-Process $installer -ArgumentList "/CURRENTUSER /VERYSILENT /NORESTART /SUPPRESSMSGBOXES /DIR=$dir" -WindowStyle Hidden -PassThru -Wait
+          if ($p.ExitCode -or !(Test-Path "$dir\ISCC.exe")) { throw 'Inno Setup installation failed' }
+          "ISCC=$dir\ISCC.exe" | Out-File $env:GITHUB_ENV -Append
+      - name: Package the installer, portable executable, license notices and sources
         run: .\packaging\windows.ps1
+      - name: Check install, upgrade, launch and removal through Windows
+        run: .\packaging\test-install.ps1
       - name: Test the bundled decoder configuration
         run: |
           .\.venv\Scripts\python.exe -m pip install -c packaging\constraints.txt -e ".[dev]"

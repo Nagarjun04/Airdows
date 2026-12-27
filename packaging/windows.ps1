@@ -18,6 +18,29 @@ if ($LASTEXITCODE) { throw 'Unexpected media runtime' }
 & $python packaging\distribution.py prepare
 if ($LASTEXITCODE) { throw 'License or version resource generation failed' }
 .\build.ps1 -Release
+$compiler = $env:ISCC
+if (!$compiler) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+$version = (Get-Item dist\Airdows.exe).VersionInfo.ProductVersion
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Airdows version resource' }
+$compilerArgs = @("/DAppVersion=$version")
+$thumbprint = $env:AIRDOWS_SIGN_THUMBPRINT
+if ($thumbprint) {
+    if ($thumbprint -notmatch '^[a-f0-9]{40}$') { throw 'Invalid signing certificate thumbprint' }
+    $signArgs = @('sign', '/sha1', $thumbprint, '/fd', 'SHA256', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256')
+    & signtool.exe @signArgs dist\Airdows.exe
+    if ($LASTEXITCODE) { throw 'App signing failed' }
+    $compilerArgs += @('/DSignedBuild', ('/Sairdows=signtool.exe ' + ($signArgs -join ' ') + ' $f'))
+}
+& $compiler @compilerArgs packaging\Airdows.iss
+if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+foreach ($file in 'dist\Airdows.exe', 'dist\AirdowsSetup.exe') {
+    $signature = Get-AuthenticodeSignature $file
+    if ($thumbprint -and ($signature.Status -ne 'Valid' -or
+        $signature.SignerCertificate.Thumbprint -ne $thumbprint -or !$signature.TimeStamperCertificate)) {
+        throw "Invalid or missing signature for $file"
+    }
+    Write-Output "$file signature status is $($signature.Status)"
+}
 & $python packaging\distribution.py finish
 if ($LASTEXITCODE) { throw 'Source packaging failed' }
 Get-Content dist\SHA256SUMS-Windows.txt

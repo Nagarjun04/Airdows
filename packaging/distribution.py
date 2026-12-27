@@ -139,7 +139,7 @@ def bundle_sources():
         out.write(NOTICES, NOTICES.name)
         out.writestr("upstream/changes.diff", "")
         out.writestr("upstream/BUILD.txt", (ROOT / "packaging/README.md").read_bytes())
-    files = (DIST / "Airdows.exe", NOTICES, SOURCES)
+    files = (DIST / "AirdowsSetup.exe", DIST / "Airdows.exe", NOTICES, SOURCES)
     (DIST / "SHA256SUMS-Windows.txt").write_text(
         "".join(f"{checksum(path)}  {path.name}\n" for path in files), encoding="ascii"
     )
