@@ -130,6 +130,23 @@ h1 span { color: var(--green); }
 .meta > * { display: flex; align-items: center; gap: inherit; }
 .meta > * + *::before { content: ""; width: 3px; height: 3px; background: #626975; }
 .meta a:last-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #69717c; }
+.coffee {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 2.75rem;
+  margin-top: 1.25rem;
+  padding: .46rem .95rem;
+  border: 1px solid #72562f;
+  border-radius: .47rem;
+  background: #251e16;
+  color: #ffcf82;
+  font-size: .95rem;
+  font-weight: 600;
+}
+.coffee:hover { color: #ffdc9f; background: #372917; border-color: currentColor; }
+.coffee:active { transform: translateY(2px); }
+.coffee svg { width: 1.35rem; height: 1.35rem; }
 .art { position: relative; width: 98%; justify-self: end; }
 .art::before {
   content: "";
