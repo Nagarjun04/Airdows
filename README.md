@@ -9,11 +9,11 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## 0.7.0 development preview
+## Airdows 0.7.0
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
-These screenshots show the source build with sample data. The download above follows the latest published release. In the redesigned window, use the sliders button or **Ctrl + ,** for Settings. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
+These screenshots use sample data. Open Settings with the sliders button or press **Ctrl + ,**. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
 
 ## Install on Windows
 
@@ -37,7 +37,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.6.0/airdows-0.6.0-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.7.0/airdows-0.7.0-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -53,7 +53,7 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 
 Open Airdows from Start or your desktop shortcut at any time. If it’s already in the tray, the same window reopens while your stream continues. **Quit** stops the receiver.
 
-For automatic startup, enable **Start with Windows** in the tray menu. Airdows will start hidden when you sign in to Windows. You can also change this in the app under Settings in 0.7.0 or in the main window in 0.6.0.
+For automatic startup, enable **Start with Windows** in the tray menu. Airdows will start hidden when you sign in to Windows. You can also change this in the app under **Settings**.
 
 > [!IMPORTANT]
 > Airdows accepts audio without a PIN by default. Anyone who can reach the receiver may be able to play audio. Use a trusted network and avoid exposing the app to the internet. See [Security](SECURITY.md) for the network and privacy details.
@@ -76,9 +76,9 @@ On Windows 11, press **Win + A** during playback to find the Airdows media card 
 
 ## Volume control
 
-**Sync iPhone with Windows volume** links the phone to the Windows master slider for the output Airdows is playing through. This setting is on by default in the tray app. Adjusting the phone during playback changes the level for **all apps using that output**. Check the volume before listening on headphones. Windows mute remains separate.
+**Sync iPhone volume** in Settings links the phone to the Windows master slider for the output Airdows is playing through. This setting is on by default in the tray app. Adjusting the phone during playback changes the level for **all apps using that output**. Check the volume before listening on headphones. Windows mute remains separate.
 
-Airdows reports the Windows level at connection and when the phone asks for it. A Windows-side change might only appear on the phone when it asks again or reconnects. The separate Windows per-app mixer can still reduce Airdows playback. Turn off the checkbox to control Airdows alone. If the output is unavailable or ambiguous, the panel shows **App only** and uses software volume.
+Airdows reports the Windows level at connection and when the phone asks for it. A Windows-side change might only appear on the phone when it asks again or reconnects. The separate Windows per-app mixer can still reduce Airdows playback. Turn off the switch to control Airdows alone. If the output is unavailable or ambiguous, the panel shows **App only** and uses software volume.
 
 ## Audio quality
 
@@ -96,7 +96,7 @@ During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. 
 
 - **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
 - **Output** shows the stereo 32-bit floating-point PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
-- Check **Audio details** in 0.7.0 or **Rate** in 0.6.0 to see when Windows uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
+- Check **Audio details** to see when Windows uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
 
 Airdows advertises 16-bit/44.1 kHz ALAC and buffered 24-bit/48 kHz ALAC alongside AAC stereo. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
 
@@ -127,7 +127,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.6.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.7.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
