@@ -10,17 +10,13 @@ import tkinter.font as tkfont
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from ..app import PlaybackState
-
-PAPER = "#f8faf9"
-INK = "#152824"
-MUTED = "#516962"
-ACCENT = "#006b51"
-MINT = "#dfefe9"
+from ..protocol.rtsp import MAX_COVER_BYTES
+from .artwork import ACCENT, INK, MINT, MUTED, WHITE, album_scene
 
 
 def decode_cover(data: bytes, size: int) -> Image.Image | None:
     """Bound work on untrusted cover data. Never load remote URLs or save album art."""
-    if not data or len(data) > 5 * 1024 * 1024:
+    if not data or len(data) > MAX_COVER_BYTES:
         return None
     try:
         with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as source:
@@ -36,6 +32,7 @@ def prepare_cover(data: bytes, size: int) -> tuple[Image.Image, bytes] | None:
     cover = decode_cover(data, max(256, size))
     if cover is None:
         return None
+    cover.info.clear()
     buf = io.BytesIO()
     cover.save(buf, format="PNG")
     return cover.resize((size, size), Image.Resampling.LANCZOS), buf.getvalue()
@@ -89,44 +86,41 @@ def _fit(label: tk.Label, value: str, width: int) -> str:
 class MiniPlayer:
     def __init__(self, panel, row):
         self.app = panel.app
-        scale = panel.scale
-        self.size = int(110 * scale)
-        self.width = panel.width - self.size - int(18 * scale)
-        self.placeholder = ImageTk.PhotoImage(record_icon(self.size))
-        self.cover = tk.Label(row, image=self.placeholder, bg=MINT, bd=0, padx=0, pady=0)
-        self.cover.pack(side="left", padx=(0, int(16 * scale)))
-        body = tk.Frame(row, bg=PAPER)
-        body.pack(side="left", fill="x", expand=True)
-        self.title = panel.text(body, "", 13, True)
-        self.title.pack(anchor="w")
-        self.artist = panel.text(body, "", 10, color=MUTED)
-        self.artist.pack(anchor="w", pady=(1, 5))
-        controls = tk.Frame(body, bg=PAPER)
-        controls.pack(anchor="w")
+        self.size = panel.px(152)
+        self.width = panel.px(334)
+        self.dimensions = (panel.px(380), panel.px(184))
+        self.placeholder = ImageTk.PhotoImage(album_scene(record_icon(self.size), *self.dimensions))
+        self.cover = panel.place(
+            tk.Label(row, image=self.placeholder, bg=row["bg"], bd=0), 0, 0, 380, 184
+        )
+        self.title = panel.label(row, "", 20, 182, 340, 28, 20, bold=True, anchor="center")
+        self.artist = panel.label(row, "", 20, 210, 340, 22, 15, color=MUTED, anchor="center")
         self.icons = {
-            (name, enabled): ImageTk.PhotoImage(transport_icon(name, int(36 * scale), enabled))
+            (name, enabled): ImageTk.PhotoImage(transport_icon(name, panel.px(47), enabled))
             for name in ("play", "pause", "next", "previous")
             for enabled in (False, True)
         }
         self.buttons = {}
         for action in ("previous", "toggle", "next"):
             button = tk.Button(
-                controls,
+                row,
                 command=lambda a=action: self.press(a),
-                bg=PAPER,
+                bg=WHITE,
                 activebackground=MINT,
                 relief="flat",
                 overrelief="flat",
                 borderwidth=0,
-                highlightthickness=0,
+                highlightthickness=1,
+                highlightcolor=ACCENT,
+                highlightbackground=WHITE,
                 takefocus=True,
                 padx=0,
                 pady=0,
             )
-            button.pack(side="left", padx=(0, int(9 * scale)))
             self.buttons[action] = button
-        self.note = panel.text(body, "", 9, color=MUTED)
-        self.note.pack(anchor="w", pady=(3, 0))
+        self.note = panel.label(row, "", 20, 245, 340, 30, 14, color=MUTED, anchor="center")
+        self.note.place_forget()
+        self.panel = panel
         self.art = None
         self.png = None
         self.photo = None
@@ -134,12 +128,14 @@ class MiniPlayer:
         self.busy = False
         self.message = ""
         self.last_controls = None
+        self.artist_text = ""
 
     def refresh(self, status):
         title = status.track_title or status.client_name or "AirPlay"
         artist = status.track_artist or status.track_album or self.app.config.speaker_name
         self.title.configure(text=_fit(self.title, title, self.width))
-        self.artist.configure(text=_fit(self.artist, artist, self.width))
+        self.artist_text = _fit(self.artist, artist, self.width)
+        self.artist.configure(text=self.message or self.artist_text)
         if status.artwork is not self.art:
             self.art = status.artwork
             self.png = None
@@ -156,6 +152,12 @@ class MiniPlayer:
         self.loading = True
         data = self.art
 
+        def prepare():
+            if result := prepare_cover(data, self.size):
+                image, png = result
+                return album_scene(image, *self.dimensions), png
+            return None
+
         def ready(future):
             self.loading = False
             if self.art is not data:
@@ -166,7 +168,7 @@ class MiniPlayer:
                 self.photo = ImageTk.PhotoImage(image)
                 self.cover.configure(image=self.photo)
 
-        self.app._submit(asyncio.to_thread(prepare_cover, data, self.size), ready)
+        self.app._submit(asyncio.to_thread(prepare), ready)
 
     def refresh_controls(self):
         engine = self.app.engine
@@ -177,7 +179,11 @@ class MiniPlayer:
         if self.last_controls == state:
             return
         self.last_controls = state
-        for key, button in self.buttons.items():
+        for i, (key, button) in enumerate(self.buttons.items()):
+            if not available:
+                button.place_forget()
+                continue
+            self.panel.place(button, 95 + 68 * i, 235, 54, 54)
             action = ("play" if paused else "pause") if key == "toggle" else key
             enabled = key in available and not self.busy
             button.configure(
@@ -186,11 +192,16 @@ class MiniPlayer:
                 state="normal" if enabled else "disabled",
                 cursor="hand2" if enabled else "",
             )
-        hint = self.app.config.speaker_name if available else "Use controls on iPhone"
-        self.note.configure(
-            text=_fit(self.note, self.message or hint, self.width),
-            fg="#925004" if self.message else MUTED,
-        )
+        if not available:
+            self.note.configure(text="Use the playback controls on your iPhone")
+            self.panel.place(self.note, 20, 245, 340, 30)
+            self.note.lift()
+        else:
+            self.note.place_forget()
+        if self.message:
+            self.artist.configure(text=self.message, fg="#925004")
+        else:
+            self.artist.configure(text=self.artist_text, fg=MUTED)
 
     def press(self, action):
         engine = self.app.engine

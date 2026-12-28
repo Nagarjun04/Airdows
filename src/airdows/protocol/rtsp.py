@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass, field
+
+MAX_COVER_BYTES = 5 * 1024 * 1024
+_TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+
+
+def display_string(value: str) -> str:
+    """Bound sender labels and keep each on one line across Tk, the tray and Windows."""
+    return " ".join(value[:1024].replace("\x00", "").split())[:512]
 
 
 @dataclass
@@ -73,13 +82,26 @@ class RtspMessageParser:
         if len(parts) != 3 or parts[2] not in ("RTSP/1.0", "HTTP/1.1", "HTTP/1.0"):
             raise ValueError("Invalid request line")
         method, uri, protocol = parts
+        if not _TOKEN.fullmatch(method) or not uri or any(ord(c) < 32 for c in uri):
+            raise ValueError("Invalid request target")
         headers: dict[str, str] = {}
         for line in lines[1:]:
-            if ":" in line:
-                key, val = line.split(":", 1)
-                headers[key.strip().lower()] = val.strip()
+            key, sep_char, value = line.partition(":")
+            if (
+                not sep_char
+                or not _TOKEN.fullmatch(key)
+                or any(ord(c) < 32 and c != "\t" for c in value)
+            ):
+                raise ValueError("Invalid request header")
+            key = key.lower()
+            if key == "transfer-encoding" or (key in ("content-length", "cseq") and key in headers):
+                raise ValueError("Unsupported or ambiguous framing")
+            headers[key] = value.strip(" \t")
 
-        content_len = int(headers.get("content-length", "0"))
+        length = headers.get("content-length", "0")
+        if not re.fullmatch(r"[0-9]{1,10}", length):
+            raise ValueError("Invalid request size")
+        content_len = int(length)
         if not 0 <= content_len <= 8 * 1024 * 1024:
             raise ValueError("Invalid request size")
         body_start = sep + 4

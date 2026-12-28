@@ -56,6 +56,7 @@ class AirdowsTrayApp:
         self._icon: pystray.Icon | None = None
         self._last_state = PlaybackState.IDLE
         self._queue = SimpleQueue()
+        self._status_changed = threading.Event()
         self._ready = False
         self._checking = False
         self._address = ""
@@ -92,6 +93,9 @@ class AirdowsTrayApp:
         try:
             if self._instance and self._instance.take_show_request():
                 self._panel.show()
+            if self._status_changed.is_set():
+                self._status_changed.clear()
+                self._refresh()
             while True:
                 fn, args = self._queue.get_nowait()
                 fn(*args)
@@ -126,7 +130,7 @@ class AirdowsTrayApp:
         if self.engine.status.state == PlaybackState.IDLE or not self.config.link_windows_volume:
             return
         db = future.result()
-        label = f"{airplay_to_scalar(db):.0%}" if db is not None else "App only"
+        label = f"Volume  {airplay_to_scalar(db):.0%}" if db is not None else "App only"
         self._panel.volume_text.configure(text=label)
 
     def set_volume_link(self, enabled):
@@ -140,7 +144,8 @@ class AirdowsTrayApp:
         self._submit(apply(), finished)
 
     def _on_status_change(self, _status: ReceiverStatus):
-        self._post(self._refresh)
+        # Only the latest state matters, even during a burst of cover or title updates.
+        self._status_changed.set()
 
     def _refresh(self):
         self._panel.refresh()
@@ -260,13 +265,18 @@ class AirdowsTrayApp:
             return
         self._checking = True
 
+        address = self.engine.server.address
+
         def check():
-            self._post(self._network_checked, is_public_network(self.engine.server.address))
+            self._post(self._network_checked, address, is_public_network(address))
 
         threading.Thread(target=check, daemon=True).start()
 
-    def _network_checked(self, public):
+    def _network_checked(self, address, public):
         self._checking = False
+        if self.engine.server.address != address:
+            self.check_network()
+            return
         self._panel.network_status(public)
 
     def allow_firewall(self):

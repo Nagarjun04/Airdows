@@ -9,6 +9,12 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
+## 0.7.0 development preview
+
+<img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
+
+These screenshots show the source build with sample data. The download above follows the latest published release. In the redesigned window, use the sliders button or **Ctrl + ,** for Settings. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
+
 ## Install on Windows
 
 1. Download [AirdowsSetup.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe) for Windows 10 or 11 x64. Python and the audio libraries are included.
@@ -41,13 +47,13 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 
 ## Connect an iPhone
 
-1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename** to give the speaker a name like *Desk*.
+1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename speaker** in the tray menu to give the speaker a name like *Desk*.
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.
 3. Select **Output** in Airdows to choose speakers or headphones. Use **Hide to tray** to keep listening. Closing the window also leaves the receiver running. Choose **Quit** to disconnect.
 
 Open Airdows from Start or your desktop shortcut at any time. If it’s already in the tray, the same window reopens while your stream continues. **Quit** stops the receiver.
 
-For automatic startup, check **Start with Windows in the tray** in the main window or **Start with Windows** in the tray menu. Airdows will start hidden when you sign in to Windows. Uncheck either option to return to manual startup.
+For automatic startup, enable **Start with Windows** in the tray menu. Airdows will start hidden when you sign in to Windows. You can also change this in the app under Settings in 0.7.0 or in the main window in 0.6.0.
 
 > [!IMPORTANT]
 > Airdows accepts audio without a PIN by default. Anyone who can reach the receiver may be able to play audio. Use a trusted network and avoid exposing the app to the internet. See [Security](SECURITY.md) for the network and privacy details.
@@ -90,7 +96,7 @@ During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. 
 
 - **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
 - **Output** shows the stereo 32-bit floating-point PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
-- **Rate** tells you when the Windows output uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
+- Check **Audio details** in 0.7.0 or **Rate** in 0.6.0 to see when Windows uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
 
 Airdows advertises 16-bit/44.1 kHz ALAC and buffered 24-bit/48 kHz ALAC alongside AAC stereo. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
 

@@ -20,3 +20,26 @@ Airdows displays sender artwork from memory. It does not fetch cover URLs or sav
 `%APPDATA%\Airdows\config.json` contains the receiver's private identity and pairing data. Never upload it. The speaker name may include the computer name and is visible on the network. You can change it with **Rename**.
 
 Logs in `%APPDATA%\Airdows\airdows.log` may identify devices and network addresses. Share only the few relevant lines after redacting names, addresses, and identifiers. Check screenshots for the same details. Avoid sharing raw packet captures, credentials, or audio.
+
+## 0.7.0 development review
+
+The review covered the Windows receiver, settings storage, media display, request handling and the pinned Python packages used for Windows builds. The checks used local fixtures, loopback sessions and digital silence. The results do not establish the security of every network, native decoder, audio driver or third-party binary. The review did not include a penetration test or an independent cryptographic assessment.
+
+| Area | Protection and verification |
+| --- | --- |
+| Incoming requests | The control parser checks header syntax and requires unambiguous body lengths and sequence headers. Response writes have a timeout. Tests cover split messages, ordinary pipelining and rejected headers. |
+| Artwork and labels | The receiver limits retained covers to 5 MiB, bounds text before it reaches the desktop, and merges bursts of UI notifications. JPEG, PNG and WebP are the allowed cover formats. The Windows thumbnail is re-encoded without the sender's image profile. |
+| Local privacy | Routine startup and connection messages omit speaker and sender names. Configuration object descriptions omit identity material, PINs and pairing entries. Each save uses a separate temporary file in the settings directory, with cleanup on failure. The saved JSON still contains sensitive data in plain text. |
+| Windows controls | The panel displays network and PIN status. Unknown network profiles direct users to Windows settings. Tests cover stream ownership, Windows mute, simulated endpoint changes and hidden-window transitions. The standard receiver continues to allow connections without a PIN. |
+
+### Dependency check
+
+On 28 December 2026, [pip-audit](https://pypi.org/project/pip-audit/) 2.10.1 checked all 29 entries in [the Windows constraints file](packaging/constraints.txt). It reported one advisory for Pillow 13.0.0, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The advisory lists no fixed version at the time of review. Airdows does not use the affected ImageMath operations. The Windows build explicitly excludes both ImageMath modules and checks the packaged contents. A Python installation can still contain these modules. Keep monitoring Pillow for a patched version.
+
+To repeat the dependency check in an environment with pip-audit installed, run the following from the repository root. The command checks the exact listed versions, excludes unlisted dependencies and keeps the advisory visible.
+
+```powershell
+pip-audit --strict --no-deps --disable-pip -r packaging/constraints.txt
+```
+
+Run `python -m pytest -q -m "not hardware"` in a development environment to repeat the automated regression checks. The [desktop review tests](tests/test_desktop_review.py) use temporary settings and simulated UI actions. The [playback tests](tests/test_windows_playback.py) use simulated endpoint volumes.

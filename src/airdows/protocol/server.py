@@ -82,12 +82,7 @@ class AirPlayServer:
         self._running = True
         if self.config.bind_address == "0.0.0.0":
             self._monitor = asyncio.create_task(self._monitor_network())
-        log.info(
-            "Airdows listening on %s:%d as '%s'",
-            self.config.bind_address,
-            bound_port,
-            self.config.speaker_name,
-        )
+        log.info("Airdows listening on port %d", bound_port)
         return bound_port
 
     @property
@@ -312,21 +307,21 @@ class AirPlayServer:
                         try:
                             resp = await self._dispatch(session, req)
                         except (ValueError, OverflowError, TypeError, KeyError, IndexError):
-                            log.warning("Invalid %s request from %s", req.method, peer_ip)
+                            log.warning("Invalid %.32s request", req.method)
                             resp = RtspResponse(400, "Bad Request")
                         except Exception:
-                            log.exception("RTSP handler error for %s", req.method)
+                            log.exception("RTSP handler error for %.32s", req.method)
                             resp = RtspResponse(500, "Internal Server Error")
 
                         log.debug("%s %s -> %d", peer_ip, req.method, resp.status)
                         if resp.status >= 400:
-                            log.warning("Request %s returned %d", req.method, resp.status)
+                            log.warning("Request %.32s returned %d", req.method, resp.status)
                         resp.protocol = req.protocol
                         wire = resp.encode(cseq=req.cseq)
                         if secure is not None:
                             wire = secure.encrypt(wire)
                         writer.write(wire)
-                        await writer.drain()
+                        await asyncio.wait_for(writer.drain(), timeout=15)
 
                         if secure is None and session.secure is not None:
                             secure = session.secure

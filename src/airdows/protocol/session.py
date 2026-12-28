@@ -34,7 +34,14 @@ from .rtp import (
     RealtimeAudioUdpServer,
     StreamCipherMode,
 )
-from .rtsp import RtspRequest, RtspResponse, TrackMetadata, parse_dmap_metadata
+from .rtsp import (
+    MAX_COVER_BYTES,
+    RtspRequest,
+    RtspResponse,
+    TrackMetadata,
+    display_string,
+    parse_dmap_metadata,
+)
 from .timing import NtpTimingServer, PlaybackClock, PtpClockService
 
 log = logging.getLogger("airdows.protocol.session")
@@ -459,7 +466,7 @@ class AirPlayControlSession:
             elif line.startswith(("a=rsaaeskey:", "a=fpaeskey:", "a=aesiv:")):
                 return RtspResponse(461, "Unsupported Transport")
             elif line.startswith("i="):
-                self._client_name = line[2:].strip() or self._client_name
+                self._client_name = display_string(line[2:]) or self._client_name
         if codec == AudioCodec.ALAC and len(fmtp_ints) >= 3:
             bit_depth = fmtp_ints[2]
         if (
@@ -532,8 +539,8 @@ class AirPlayControlSession:
         if not isinstance(body, dict):
             return RtspResponse(400, "Bad Request")
 
-        if body.get("name"):
-            self._client_name = str(body["name"])
+        if isinstance(body.get("name"), str):
+            self._client_name = display_string(body["name"]) or self._client_name
 
         ekey = _data_field(body.get("ekey"))
         eiv = _data_field(body.get("eiv"), 16)
@@ -743,6 +750,12 @@ class AirPlayControlSession:
         return RtspResponse(200, "OK")
 
     def _merge_metadata(self, incoming: TrackMetadata) -> None:
+        incoming.title = display_string(incoming.title)
+        incoming.artist = display_string(incoming.artist)
+        incoming.album = display_string(incoming.album)
+        if incoming.artwork and len(incoming.artwork) > MAX_COVER_BYTES:
+            incoming.artwork = b""
+            incoming.artwork_mime = ""
         previous = self._metadata
         if incoming.title and previous.title and previous.title != incoming.title:
             previous = TrackMetadata()

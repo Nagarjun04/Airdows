@@ -100,7 +100,7 @@ class AirdowsEngine:
         self.status.state = PlaybackState.STREAMING
         self.status.client_name = client_name
         self.status.codec_name = cfg.codec.name
-        log.info("Streaming started from '%s' (%s %dHz)", client_name, cfg.codec.name, cfg.sample_rate)
+        log.info("Streaming started (%s %dHz)", cfg.codec.name, cfg.sample_rate)
         self._notify()
 
     def _on_audio_packet(self, pkt: AudioPacket, cfg: AudioStreamConfig) -> None:

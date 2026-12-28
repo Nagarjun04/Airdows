@@ -305,21 +305,14 @@ class AirPlayAdvertiser:
             except (OSError, AttributeError) as exc:
                 log.info("System Bonjour unavailable (%s). Using built-in discovery.", exc)
             else:
-                log.info(
-                    "Advertising '%s' through Windows Bonjour on %s", self.descriptor.name, self.address
-                )
+                log.info("Advertising through Windows Bonjour")
                 return
         self._zc = AsyncZeroconf(interfaces=self._active_addresses)
         for svc in self._build_services():
             announcement = await self._zc.async_register_service(svc, allow_name_change=True)
             self._announcements.append(asyncio.ensure_future(announcement))
             self._services.append(svc)
-        log.info(
-            "Advertising AirPlay audio '%s' on port %d (%s)",
-            self.descriptor.name,
-            self.descriptor.port,
-            ", ".join(self._active_addresses),
-        )
+        log.info("Advertising AirPlay audio on port %d", self.descriptor.port)
 
     async def update(self, descriptor: ReceiverDescriptor, addresses: list[str] | None = None) -> None:
         """Re-register mDNS records cleanly after rename or config change."""

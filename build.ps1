@@ -24,7 +24,16 @@ if ($Release) {
 & $python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name Airdows --paths "$PSScriptRoot\src" `
     --specpath build --icon "$PSScriptRoot\build\Airdows.ico" --hidden-import pystray._win32 `
     --hidden-import PIL.IcoImagePlugin --collect-submodules zeroconf --exclude-module pytest `
+    --exclude-module PIL.ImageMath --exclude-module PIL._imagingmath `
+    --add-data "$PSScriptRoot\src\airdows\windows\speaker.png:airdows/windows" `
     --hidden-import winrt.windows.foundation --hidden-import winrt.windows.foundation.collections `
     --exclude-module pyatv --exclude-module numpy.testing @options "$PSScriptRoot\launcher.py"
 if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
+$inventory = & .\.venv\Scripts\pyi-archive_viewer.exe -r -b dist\Airdows.exe
+if ($LASTEXITCODE -or !$inventory -or ($inventory -match 'PIL[.\\/](_imagingmath|ImageMath)\b')) {
+    throw 'Expected a readable archive without Pillow ImageMath.'
+}
+if (!($inventory -match 'airdows[\\/]windows[\\/]speaker\.png')) {
+    throw 'Missing receiver illustration in the standalone build.'
+}
 Write-Output "Built $PSScriptRoot\dist\Airdows.exe"

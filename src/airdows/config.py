@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import socket
+import tempfile
 import uuid
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
@@ -59,14 +60,14 @@ class AirdowsConfig:
     bind_address: str = "0.0.0.0"
     device_id: str = ""
     pi_uuid: str = ""
-    identity_seed_hex: str = ""
-    credentials: dict[str, str] = field(default_factory=dict)
+    identity_seed_hex: str = field(default="", repr=False)
+    credentials: dict[str, str] = field(default_factory=dict, repr=False)
     output_device: str | None = None
     latency_offset_ms: int = 0
     buffer_ms: int = 180
     master_volume: float = 1.0
     link_windows_volume: bool = True
-    pin_code: str = "3939"
+    pin_code: str = field(default="3939", repr=False)
     require_pin: bool = False
     enable_ptp: bool = True
     enable_raop: bool = True
@@ -132,7 +133,12 @@ class AirdowsConfig:
         target = path or (default_config_dir() / "config.json")
         self.ensure_identity()
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
-        tmp.replace(target)
+        # Multiple threads can persist settings. Give each writer its own file
+        # in the destination directory and close it before a Windows replace.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent, prefix=".airdows-", delete_on_close=False
+        ) as stream:
+            json.dump(asdict(self), stream, indent=2)
+            stream.close()
+            Path(stream.name).replace(target)
         return target

@@ -7,15 +7,17 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 from ..app import PlaybackState
 from ..audio import list_wasapi_output_devices
 from ..audio.quality import AudioQuality
 from ..config import QualityMode
 from ..protocol import AudioCodec
+from .artwork import ACCENT, AMBER, INK, MUTED, PAPER, RULE, WHITE, speaker_scene
 from .autostart import is_autostart_enabled
-from .miniplayer import ACCENT, INK, MINT, MUTED, PAPER, MiniPlayer
+from .controls import Controls
+from .miniplayer import MiniPlayer, _fit
 from .spatial import spatial_status
 
 
@@ -36,162 +38,196 @@ def quality_lines(q: AudioQuality | None, paused: bool = False) -> tuple[str, st
     )
 
 
-class ReceiverPanel:
+class ReceiverPanel(Controls):
     def __init__(self, app, image) -> None:
         self.app = app
         root = self.root = tk.Tk()
         root.withdraw()
+        super().__init__(root)
         root.title("Airdows")
         root.configure(bg=PAPER)
         root.resizable(False, False)
-        root.protocol("WM_DELETE_WINDOW", root.withdraw)
-        root.bind("<Escape>", lambda _: root.withdraw())
+        root.protocol("WM_DELETE_WINDOW", self.hide)
+        root.bind("<Escape>", self.escape)
+        root.bind("<Control-comma>", lambda _: self.page(True))
         root.bind("<FocusIn>", lambda event: self.app.check_network() if event.widget == root else None)
-        self.icon = ImageTk.PhotoImage(image)
-        root.iconphoto(True, self.icon)
-        self.scale = root.winfo_fpixels("1i") / 96
-        self.width = int(360 * self.scale)
-        header = self.row(16)
-        self.logo = ImageTk.PhotoImage(image.resize((int(32 * self.scale),) * 2))
-        tk.Label(header, image=self.logo, bg=PAPER).pack(side="left", padx=(0, 9))
-        self.text(header, "Airdows", 14, True).pack(side="left")
-        self.badge = self.text(header, "Starting…", 10, True, ACCENT)
-        self.badge.pack(side="right")
+        self.app_icon = ImageTk.PhotoImage(image)
+        root.iconphoto(True, self.app_icon)
+        self.width = self.px(340)
+        self.autostart = tk.BooleanVar(root)
+        self.volume_link = tk.BooleanVar(root, value=app.config.link_windows_volume)
+        self.details = self.quality_state = self.public = None
+        self.home = tk.Frame(root, bg=PAPER)
+        self.settings = tk.Frame(root, bg=PAPER)
+        self.build_home(image)
+        self.build_settings()
+        self.page(False)
+        self.refresh()
+        w, h = self.px(420), self.px(592)
+        x = max(0, (root.winfo_screenwidth() - w) // 2)
+        y = max(0, (root.winfo_screenheight() - h) // 2 - self.px(28))
+        root.geometry(f"{w}x{h}+{x}+{y}")
 
-        self.hero = self.row(14)
-        self.identity = tk.Frame(self.hero, bg=PAPER)
-        title = tk.Frame(self.identity, bg=PAPER)
-        title.pack(fill="x")
-        self.text(title, "AirPlay speaker", 10, color=MUTED).pack(side="left")
-        self.button(title, "Rename", self.rename, link=True).pack(side="right")
-        self.speaker = self.text(self.identity, "", 19, True)
-        self.speaker.pack(anchor="w")
-        self.track = self.text(self.identity, "", 10, color=MUTED)
-        self.track.pack(anchor="w", pady=(3, 0))
-        self.playing = tk.Frame(self.hero, bg=PAPER)
+    def build_home(self, image):
+        home = self.home
+        self.logo = ImageTk.PhotoImage(image.resize((self.px(30),) * 2, Image.Resampling.LANCZOS))
+        self.place(tk.Label(home, image=self.logo, bg=PAPER, bd=0), 24, 17, 30, 30)
+        self.label(home, "Airdows", 64, 14, 122, 36, 19, bold=True, bg=PAPER)
+        self.badge = self.label(
+            home, "", 185, 16, 161, 32, 14, bold=True, color=ACCENT, bg=PAPER, anchor="e"
+        )
+        self.settings_button = self.button(
+            home,
+            "Settings",
+            lambda: self.page(True),
+            358,
+            11,
+            42,
+            42,
+            bg=PAPER,
+            pill=WHITE,
+            glyph="settings",
+            color=INK,
+        )
+
+        self.identity = self.card(home, 64, 304)
+        self.scene = ImageTk.PhotoImage(speaker_scene(self.px(380), self.px(192)))
+        self.place(tk.Label(self.identity, image=self.scene, bg=PAPER, bd=0), 0, 0, 380, 192)
+        self.speaker = self.label(self.identity, "", 16, 193, 348, 39, 27, bold=True, anchor="center")
+        self.instructions = self.label(
+            self.identity, "", 16, 238, 348, 46, 15, color=MUTED, anchor="center"
+        )
+        self.playing = self.card(home, 64, 304)
         self.mini = MiniPlayer(self, self.playing)
 
-        self.output = self.button(self.row(10), "", self.select_output)
-        self.output.configure(anchor="w", wraplength=self.width - 32)
-        self.output.pack(fill="x")
-        mode_row = self.row(5)
-        self.text(mode_row, "Audio mode", 10, color=MUTED).pack(side="left")
-        self.mode = self.button(mode_row, "", self.select_mode, link=True)
-        self.mode.pack(side="right")
-        sync_row = self.row(6)
-        self.timing = self.text(sync_row, "", 10, color=MUTED)
-        self.timing.pack(side="left")
-        self.delay = self.button(sync_row, "", self.adjust_delay, link=True)
-        self.delay.pack(side="right")
-        self.autostart = tk.BooleanVar(root)
-        self.volume_link = tk.BooleanVar(root, value=self.app.config.link_windows_volume)
-        choices = {
-            "font": ("Segoe UI", 10),
-            "bg": PAPER,
-            "fg": INK,
-            "selectcolor": PAPER,
-            "activebackground": PAPER,
-            "activeforeground": ACCENT,
-            "cursor": "hand2",
-            "padx": 4,
-            "highlightthickness": 0,
-            "anchor": "w",
-        }
-        volume_row = self.row(4)
-        tk.Checkbutton(
-            volume_row,
-            **choices,
-            text="Sync iPhone with Windows volume",
-            variable=self.volume_link,
-            command=lambda: self.app.set_volume_link(self.volume_link.get()),
-        ).pack(side="left")
-        self.volume_text = self.text(volume_row, "", 10, True, ACCENT)
-        self.volume_text.pack(side="right")
-        tk.Checkbutton(
-            self.row(1),
-            **choices,
-            text="Start with Windows in the tray",
-            variable=self.autostart,
-            command=lambda: self.app.set_autostart(self.autostart.get()),
-        ).pack(anchor="w")
-        section = self.row(11)
-        self.heading = self.text(section, "", 11, True)
-        self.heading.pack(side="left")
-        self.details = None
-        self.button(section, "Audio details", self.audio_details, link=True).pack(side="right")
-        self.help_lines = []
-        for n, step in enumerate(
-            (
-                "Join the same Wi-Fi network as this PC.",
-                "Play audio, then open Control Center.",
-                "Tap AirPlay in Now Playing and pick this speaker.",
-            ),
-            1,
-        ):
-            line = self.row(5)
-            number = self.text(line, str(n), 10, True, ACCENT)
-            number.pack(side="left", anchor="n", padx=(0, 10))
-            value = self.text(line, step, 10, color=MUTED, width=self.width - 24)
-            value.pack(side="left")
-            self.help_lines.append((number, value, step))
-        self.quality_state = None
-
-        self.test_address = self.text(self.row(16), "", 10, color=ACCENT)
-        self.test_address.pack(anchor="w")
-        self.note = self.text(self.row(6), "", 10, color=MUTED)
-        self.note.configure(text="Checking network settings…", height=2)
-        self.note.pack(anchor="w")
-        actions = self.row(12)
-        self.action = self.button(actions, "Network settings", self.network_action)
-        self.action.configure(state="disabled")
-        self.action.pack(side="left")
-        self.button(actions, "Hide to tray", root.withdraw, primary=True).pack(side="right")
-        foot = self.row(9)
-        self.button(foot, "Quit", app.quit, link=True).pack(side="right")
-        self.text(foot, "Right-click the tray icon for settings.", 9, color=MUTED).pack(side="left")
-        tk.Frame(root, height=14, width=self.width + int(48 * self.scale), bg=PAPER).pack()
-        self.public = None
-        self.refresh()
-        root.update_idletasks()
-        x = (root.winfo_screenwidth() - root.winfo_reqwidth()) // 2
-        y = (root.winfo_screenheight() - root.winfo_reqheight()) // 2
-        root.geometry(f"+{max(0, x)}+{max(0, y - 36)}")
-
-    def row(self, top):
-        row = tk.Frame(self.root, bg=PAPER, width=self.width)
-        row.pack(fill="x", padx=int(24 * self.scale), pady=(int(top * self.scale), 0))
-        return row
-
-    def text(self, parent, value, size, bold=False, color=INK, width=None):
-        return tk.Label(
-            parent,
-            text=value,
-            font=("Segoe UI", size, "bold" if bold else "normal"),
-            fg=color,
+        group = self.card(home, 380, 134, lines=(44,))
+        self.icon(group, "output", 16, 12, color=ACCENT)
+        self.label(group, "Output", 47, 5, 68, 34, 14, bold=True)
+        self.output = self.button(
+            group, "", self.select_output, 116, 6, 248, 32, anchor="e", color=MUTED
+        )
+        self.options = self.place(tk.Frame(group, bg=WHITE), 12, 45, 356, 84)
+        self.icon(self.options, "mode", 4, 12, color=ACCENT)
+        self.label(self.options, "Audio mode", 35, 4, 114, 34, 14, bold=True)
+        self.mode = self.button(
+            self.options, "", self.select_mode, 149, 6, 203, 32, anchor="e", color=MUTED
+        )
+        self.place(tk.Frame(self.options, bg=RULE), 4, 43, 348, 1)
+        self.icon(self.options, "timing", 4, 56, color=ACCENT)
+        self.timing = self.label(self.options, "", 35, 49, 192, 33, 14, bold=True)
+        self.delay = self.button(
+            self.options, "", self.adjust_delay, 224, 50, 128, 31, anchor="e", color=MUTED
+        )
+        self.quality = self.place(tk.Frame(group, bg=WHITE), 12, 45, 356, 84)
+        self.icon(self.quality, "mode", 4, 10, color=ACCENT)
+        self.heading = self.label(self.quality, "", 35, 6, 166, 26, 14, bold=True)
+        self.volume_text = self.label(self.quality, "", 201, 6, 115, 26, 13, color=MUTED, anchor="e")
+        self.button(self.quality, "Audio details", self.audio_details, 321, 2, 34, 34, glyph="info")
+        self.metrics = []
+        for n, heading in enumerate(("Input", "Output")):
+            y = 34 + n * 21
+            key = self.label(self.quality, heading, 6, y, 55, 21, 13, color=MUTED)
+            value = self.label(self.quality, "", 64, y, 288, 21, 13)
+            self.metrics.append((key, value))
+        self.network = self.button(
+            home, "", lambda: self.page(True), 20, 526, 230, 27, anchor="w", bg=PAPER, bold=True
+        )
+        self.network_note = self.label(
+            home, "Checking connection…", 22, 553, 230, 20, 13, bg=PAPER, color=MUTED
+        )
+        self.button(
+            home,
+            "Hide to tray",
+            self.hide,
+            256,
+            526,
+            146,
+            50,
+            pill=ACCENT,
+            color=WHITE,
+            bold=True,
             bg=PAPER,
-            padx=0,
-            pady=0,
-            wraplength=width or self.width,
-            justify="left",
-            anchor="w",
+            size=15,
         )
 
-    def button(self, parent, text, command, *, primary=False, link=False):
-        return tk.Button(
-            parent,
-            text=text,
-            command=command,
-            relief="flat",
-            borderwidth=0,
-            cursor="hand2",
-            padx=0 if link else int(12 * self.scale),
-            pady=1 if link else int(8 * self.scale),
-            font=("Segoe UI", 10, "bold" if not link else "normal"),
-            bg=ACCENT if primary else PAPER if link else MINT,
-            fg="white" if primary else ACCENT,
-            activebackground="#c2e6d8",
-            activeforeground=INK,
+    def build_settings(self):
+        page = self.settings
+        self.back = self.button(
+            page, "Back", lambda: self.page(False), 18, 11, 42, 42, glyph="back", pill=WHITE, bg=PAPER
         )
+        self.label(page, "Settings", 90, 14, 240, 36, 19, bold=True, bg=PAPER, anchor="center")
+        self.button(page, "Quit", self.app.quit, 344, 15, 56, 34, color="#bc303c", bg=PAPER, bold=True)
+        audio = self.card(page, 64, 178, lines=(44, 88, 132))
+        self.values = {}
+        for i, (key, label, command) in enumerate(
+            (
+                ("name", "Speaker name", self.rename),
+                ("output", "Output", self.select_output),
+                ("mode", "Audio mode", self.select_mode),
+                ("delay", "Sync offset", self.adjust_delay),
+            )
+        ):
+            self.label(audio, label, 16, 6 + i * 44, 116, 32, bold=True)
+            self.values[key] = self.button(audio, "", command, 134, 6 + i * 44, 230, 32, anchor="e")
+        options = self.card(page, 254, 118, lines=(64,))
+        self.label(options, "Sync iPhone volume", 16, 9, 287, 24, 15, bold=True)
+        self.label(
+            options, "Changes volume for all apps on this output.", 16, 32, 290, 21, 13, color=MUTED
+        )
+        self.volume_switch = self.switch(
+            options,
+            "Sync iPhone with Windows volume",
+            self.volume_link,
+            lambda: self.app.set_volume_link(self.volume_link.get()),
+            15,
+        )
+        self.label(options, "Start with Windows in the tray", 16, 75, 288, 31, 15, bold=True)
+        self.start_switch = self.switch(
+            options,
+            "Start with Windows in the tray",
+            self.autostart,
+            lambda: self.app.set_autostart(self.autostart.get()),
+            74,
+        )
+        network = self.card(page, 384, 146, lines=(99,))
+        self.icon(network, "wifi", 16, 13, color=ACCENT)
+        self.network_title = self.label(network, "Network", 46, 7, 316, 30, 15, bold=True)
+        self.note = self.label(network, "Checking network settings…", 16, 37, 348, 52, 14, color=MUTED)
+        self.note.configure(wraplength=self.px(346))
+        self.action = self.button(
+            network, "Network settings", self.network_action, 14, 107, 216, 30, anchor="w"
+        )
+        self.action.configure(state="disabled")
+        self.button(network, "Refresh", self.refresh_network, 260, 107, 104, 30, anchor="e")
+        self.test_address = self.label(
+            page, "", 22, 537, 378, 21, 13, bg=PAPER, color=MUTED, anchor="center"
+        )
+        self.button(page, "Audio details", self.audio_details, 130, 557, 160, 28, bg=PAPER)
+
+    def page(self, settings):
+        self.in_settings = settings
+        (self.home if settings else self.settings).place_forget()
+        self.place(self.settings if settings else self.home, 0, 0, 420, 592)
+        if self.root.winfo_viewable():
+            (self.back if settings else self.settings_button).focus_set()
+        if settings:
+            self.app.check_network()
+
+    def hide(self):
+        if self.details and self.details.winfo_exists():
+            self.details.destroy()
+        self.root.withdraw()
+        self.page(False)
+
+    def escape(self, _event):
+        if self.in_settings:
+            self.page(False)
+        else:
+            self.hide()
+
+    def refresh_network(self):
+        self.app.refresh_discovery()
+        self.app.check_network()
 
     def show(self):
         self.root.deiconify()
@@ -202,33 +238,45 @@ class ReceiverPanel:
         self.app.check_network()
 
     def refresh(self):
+        cfg = self.app.config
         self.autostart.set(is_autostart_enabled())
-        self.volume_link.set(self.app.config.link_windows_volume)
+        self.volume_link.set(cfg.link_windows_volume)
         st = self.app.engine.status
-        self.speaker.configure(text=self.app.config.speaker_name)
-        self.badge.configure(text=self.app.status_text())
+        self.speaker.configure(text=_fit(self.speaker, cfg.speaker_name, self.px(343)))
+        status = self.app.status_text()
+        self.badge.configure(text=f"●  {status}", fg=ACCENT if status in ("Playing", "Ready") else MUTED)
         ip = self.app.engine.server.address
-        self.test_address.configure(
-            text=f"Test in iPhone Safari    http://{ip}:{self.app.config.port}/"
-            if ip != "127.0.0.1"
-            else ""
-        )
-        if st.state != PlaybackState.IDLE:
-            self.identity.pack_forget()
-            self.playing.pack(fill="x")
-        else:
-            self.playing.pack_forget()
-            self.identity.pack(fill="x")
-            text = (
-                "Audio only  ·  No PIN required"
-                if not self.app.config.require_pin
-                else "Audio only  ·  PIN required"
+        online = ip != "127.0.0.1"
+        self.test_address.configure(text=f"Test in Safari   http://{ip}:{cfg.port}/" if online else "")
+        if getattr(self, "network_ip", None) != ip:
+            self.network_ip = ip
+            self.network_status(None)
+        self.instructions.configure(
+            text=(
+                "Open Control Center on your iPhone, then\ntap AirPlay and select this speaker."
+                if online
+                else "Connect this PC and your iPhone\nto the same Wi-Fi network."
             )
-            self.track.configure(text=text)
+        )
+        idle = st.state == PlaybackState.IDLE
+        if getattr(self, "idle", None) != idle:
+            self.idle = idle
+            # Unmap inactive controls so Tab only visits visible buttons.
+            (self.playing if idle else self.identity).place_forget()
+            (self.quality if idle else self.options).place_forget()
+            self.place(self.identity if idle else self.playing, 20, 64, 380, 304)
+            self.place(self.options if idle else self.quality, 12, 45, 356, 84)
         self.mini.refresh(st)
-        self.mode.configure(text=f"{self.app.config.quality_mode}   ▾")
-        device = self.app.config.output_device or "Windows default"
-        self.output.configure(text=f"Output   ·   {device}   ▾")
+        self.mode.configure(text=f"{cfg.quality_mode}   ▾")
+        device = cfg.output_device or "Windows default"
+        self.output.configure(text=_fit(self.output, device, self.px(216)) + "   ▾")
+        for key, value, mark in (
+            ("name", cfg.speaker_name, "›"),
+            ("output", device, "▾"),
+            ("mode", cfg.quality_mode, "▾"),
+        ):
+            btn = self.values[key]
+            btn.configure(text=_fit(btn, value, self.px(198)) + "   " + mark)
         self.refresh_sync()
         self.refresh_quality()
 
@@ -238,29 +286,43 @@ class ReceiverPanel:
         if self.quality_state == (state, quality):
             return
         self.quality_state = (state, quality)
+        if self.details and self.details.winfo_exists():
+            self.refresh_rate()
         if state == PlaybackState.IDLE:
             self.volume_text.configure(text="")
-            self.heading.configure(text="Connect your iPhone", fg=INK)
-            for n, (label, value, step) in enumerate(self.help_lines, 1):
-                label.configure(text=str(n), width=0)
-                value.configure(text=step, wraplength=self.width - 24)
             return
         title, source, output = quality_lines(quality, state == PlaybackState.PAUSED)
         self.heading.configure(text=title, fg=ACCENT if title.startswith("Lossless") else INK)
-        conversion = ""
-        if output and quality:
-            conversion = (
-                "Original sample rate"
-                if quality.sample_rate == quality.output_rate
-                else "Resampled for Windows"
+        for (key, value), content in zip(self.metrics, (source, output), strict=True):
+            key.configure(fg=MUTED if content else WHITE)
+            value.configure(text=_fit(value, content, self.px(285)))
+
+    def text(self, parent, value, size, bold=False, color=INK):
+        return tk.Label(
+            parent,
+            text=value,
+            fg=color,
+            bg=PAPER,
+            font=self.font(size + 4, bold),
+            wraplength=self.width,
+            justify="left",
+            anchor="w",
+            padx=0,
+            pady=0,
+        )
+
+    def refresh_rate(self):
+        quality = self.app.engine.player.playing_quality
+        if quality is None or self.app.engine.status.state != PlaybackState.STREAMING:
+            description = "Play audio to see the current sample rate."
+        elif quality.sample_rate == quality.output_rate:
+            description = f"Original sample rate  ·  {quality.sample_rate / 1000:g} kHz"
+        else:
+            description = (
+                f"Resampled for Windows  ·  {quality.sample_rate / 1000:g} → "
+                f"{quality.output_rate / 1000:g} kHz"
             )
-        for (label, value, _), key, content in zip(
-            self.help_lines, ("Input", "Output", "Rate"), (source, output, conversion), strict=True
-        ):
-            label.configure(text=key if content and output else "", width=7 if output else 0)
-            value.configure(
-                text=content, wraplength=self.width - int((65 if output else 16) * self.scale)
-            )
+        self.rate_label.configure(text=description)
 
     def audio_details(self):
         if self.details and self.details.winfo_exists():
@@ -268,13 +330,16 @@ class ReceiverPanel:
             return
         window = self.details = tk.Toplevel(self.root, bg=PAPER)
         window.title("Airdows · Audio details")
-        window.iconphoto(False, self.icon)
+        window.iconphoto(False, self.app_icon)
         window.transient(self.root)
         window.resizable(False, False)
         window.bind("<Escape>", lambda _: window.destroy())
         body = tk.Frame(window, bg=PAPER)
         body.pack(padx=int(22 * self.scale), pady=int(20 * self.scale))
         self.text(body, "AirPlay quality", 12, True).pack(anchor="w")
+        self.rate_label = self.text(body, "", 10, True, ACCENT)
+        self.rate_label.pack(anchor="w", pady=(6, 0))
+        self.refresh_rate()
         self.text(
             body,
             "Lossless means the AirPlay stream uses ALAC or PCM. AAC and Opus are lossy. "
@@ -302,6 +367,7 @@ class ReceiverPanel:
         ).pack(anchor="w", pady=10)
         actions = tk.Frame(body, bg=PAPER)
         actions.pack(fill="x")
+        actions.configure(width=self.width, height=self.px(46))
 
         def update(result):
             if window.winfo_exists():
@@ -322,9 +388,20 @@ class ReceiverPanel:
             except OSError:
                 self.error("Open Settings → System → Sound to check this output.")
 
-        refresh = self.button(actions, "Check again", check, link=True)
-        refresh.pack(side="left")
-        self.button(actions, "Open Sound settings", sound_settings, primary=True).pack(side="right")
+        refresh = self.button(actions, "Check again", check, 0, 0, 112, 46, bg=PAPER)
+        self.button(
+            actions,
+            "Open Sound settings",
+            sound_settings,
+            141,
+            0,
+            199,
+            46,
+            bg=PAPER,
+            pill=ACCENT,
+            color=WHITE,
+            bold=True,
+        )
         check()
 
     def select_mode(self):
@@ -351,7 +428,7 @@ class ReceiverPanel:
                 state="disabled" if disabled else "normal",
                 command=lambda m=mode: self.app.select_mode(m),
             )
-        menu.tk_popup(self.mode.winfo_rootx(), self.mode.winfo_rooty() + self.mode.winfo_height())
+        self.popup(menu, "mode", self.mode)
 
     def refresh_sync(self):
         server = self.app.engine.server
@@ -369,9 +446,10 @@ class ReceiverPanel:
         elif active:
             label = "Sender clock active"
         else:
-            label = f"Speaker timing · {mode}"
+            label = f"Timing · {mode}"
         self.timing.configure(text=label)
-        self.delay.configure(text=f"Sync offset   ·   {offset} ms")
+        self.delay.configure(text=f"Offset  {offset} ms   ›")
+        self.values["delay"].configure(text=f"{label}   ·   {offset} ms   ›")
 
     def adjust_delay(self):
         self.show()
@@ -391,20 +469,43 @@ class ReceiverPanel:
 
     def network_status(self, public):
         self.public = public
-        if self.app.engine.server.address == "127.0.0.1":
-            msg = "No network connection yet. Connect to Wi-Fi to make this speaker discoverable."
+        offline = self.app.engine.server.address == "127.0.0.1"
+        if offline:
+            name, msg = (
+                "Offline",
+                "Connect this PC and your iPhone to the same Wi-Fi network to make this speaker available.",
+            )
         elif public:
-            msg = "Windows marks this network as Public. Use Airdows only on a network you trust."
+            name, msg = (
+                "Public network",
+                "Use Airdows only on Wi-Fi you trust. Hiding the window keeps the receiver running.",
+            )
+        elif public is False:
+            name, msg = (
+                "Private network",
+                "If your iPhone cannot connect, check Windows Firewall access for this private network.",
+            )
         else:
-            msg = "If Safari can't connect, check that your firewall allows Airdows on this private network."
-        self.note.configure(text=msg, fg="#925004" if public else MUTED)
-        settings = public or self.app.engine.server.address == "127.0.0.1"
+            name, msg = "Network", "Windows network type unknown. Use Airdows only on Wi-Fi you trust."
+        pin = "PIN required" if self.app.config.require_pin else "No PIN"
+        self.network.configure(text=f"{name}  ·  {pin}   ›", fg=AMBER if public else INK)
+        tip = (
+            "Check your connection"
+            if offline
+            else "Use trusted Wi-Fi only"
+            if public is not False
+            else "Connection settings"
+        )
+        self.network_note.configure(text=tip)
+        self.network_title.configure(text=name + "  ·  " + pin)
+        self.note.configure(text=msg, fg=AMBER if public else MUTED)
         self.action.configure(
-            text="Network settings" if settings else "Allow on private Wi-Fi", state="normal"
+            text="Allow on private Wi-Fi" if public is False and not offline else "Network settings",
+            state="normal",
         )
 
     def network_action(self):
-        if self.public or self.app.engine.server.address == "127.0.0.1":
+        if self.public is not False or self.app.engine.server.address == "127.0.0.1":
             os.startfile("ms-settings:network-status")
             self.root.after(6000, self.app.check_network)
         else:
@@ -425,7 +526,14 @@ class ReceiverPanel:
         menu.add_command(label="Windows default", command=lambda: self.app.switch_device(None))
         for dev in list_wasapi_output_devices():
             menu.add_command(label=dev.name, command=lambda n=dev.name: self.app.switch_device(n))
-        menu.tk_popup(self.output.winfo_rootx(), self.output.winfo_rooty() + self.output.winfo_height())
+        self.popup(menu, "output", self.output)
+
+    def popup(self, menu, key, default):
+        anchor = self.values[key] if self.in_settings else default
+        if previous := getattr(self, "menu", None):
+            previous.destroy()
+        self.menu = menu
+        menu.tk_popup(anchor.winfo_rootx(), anchor.winfo_rooty() + anchor.winfo_height())
 
     def error(self, message):
         messagebox.showerror("Airdows", message, parent=self.root)
