@@ -61,12 +61,11 @@ def exercise(app, folder):
                 "Background receiver did not start",
             )
             lines = log.read_text("utf-8").splitlines()
-            address = next(
-                line.split("listening on ")[1].split()[0]
+            port = next(
+                int(line.rsplit("Airdows listening on port ", 1)[1])
                 for line in lines
-                if "Airdows listening on " in line
+                if "Airdows listening on port " in line
             )
-            port = int(address.rsplit(":", 1)[1])
             with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
                 check_connection(conn, 1)
                 subprocess.run([app], check=True, env=env, timeout=35)
