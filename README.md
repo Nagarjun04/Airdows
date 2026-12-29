@@ -9,9 +9,11 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.9.1
+## Airdows 0.9.2
 
-The player now keeps its windowed layout. Drag the edges to resize, minimize it, or use the tray for quick controls. Click the stream badge to see the audio path. **About → GitHub repository** opens this project.
+**AirdowsSetup.exe** is the single Windows download. Setup includes Python and the audio libraries, adds a Start menu shortcut and registers Airdows with Installed apps.
+
+The player keeps its windowed layout. Drag the edges to resize, minimize it, or use the tray for quick controls. Click the stream badge to see the audio path. **About → GitHub repository** opens this project.
 
 Windows protects your receiver identity, PIN and pairing records under your sign-in account when Airdows first saves its settings. Keep using the same Windows account after upgrading. See [settings and rollback](SECURITY.md#protect-your-data) before installing an older release.
 
@@ -78,11 +80,11 @@ The timeline requires sender duration information. Experimental seek is enabled 
 
 Setup installs for your Windows account. Uninstall leaves speaker preferences, pairing data and logs in `%APPDATA%\Airdows`. It removes the installed app’s sign-in entry. Firewall rules you approved separately may remain.
 
-The optional [portable Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) runs directly without an uninstall entry. When switching from portable, quit the old copy and start the installed version from Start. If you previously enabled automatic startup, turn it off in the old copy first. Both versions share your settings. You can delete the old portable file once the installed copy works.
+If you used an earlier copy that ran directly from a folder, disable its automatic startup and quit it before installing. Launch Airdows from Start and re-enable startup there if desired. Setup keeps your existing settings.
 
-Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Earlier releases cannot read the protected settings. Rolling back to 0.9.0 or earlier through the app requires explicit confirmation to convert credentials back to plain text. The portable edition uses the same Setup wizard for these downloads.
+Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Earlier releases cannot read the protected settings. Rolling back to 0.9.0 or earlier through the app requires explicit confirmation to convert credentials back to plain text.
 
-Both downloads are **unsigned**. Windows may display a publisher or SmartScreen warning. Compare `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
+The installer is **unsigned**. Windows may display a publisher or SmartScreen warning. Compare `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
 
 <details>
 <summary>Optional installation with Python</summary>

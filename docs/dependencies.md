@@ -14,9 +14,9 @@ The [MIT license](../LICENSE) covers the Airdows source. The Python package cont
 | [python-sounddevice](https://pypi.org/project/sounddevice/) | Audio output through PortAudio | MIT |
 | [Zeroconf](https://pypi.org/project/zeroconf/) | DNS-SD records and built-in discovery | LGPL-2.1-or-later |
 
-For the exact versions, see the [Windows build constraints](../packaging/constraints.txt). The app uses Windows APIs, Tk, and the installed Bonjour service when available. It does not bundle Apple's Bonjour installer. The test suite also uses [pyatv](https://github.com/postlund/pyatv) as an independent sender, srptools, pytest, and pytest-asyncio. Ruff checks the source. PyInstaller builds the portable executable. [Inno Setup 6.7.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_3) packages it with the license, notices and Windows uninstaller.
+For the exact versions, see the [Windows build constraints](../packaging/constraints.txt). The app uses Windows APIs, Tk, and the installed Bonjour service when available. It does not bundle Apple's Bonjour installer. The test suite also uses [pyatv](https://github.com/postlund/pyatv) as an independent sender, srptools, pytest, and pytest-asyncio. Ruff checks the source. PyInstaller builds the application binary. [Inno Setup 6.7.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_3) packages it with the license, notices and Windows uninstaller.
 
-## Windows installer and portable release
+## Windows installer
 
 The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.1/AirdowsSetup.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
 

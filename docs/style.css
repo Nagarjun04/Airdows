@@ -130,18 +130,13 @@ h1 span { color: var(--green); }
 .meta > * { display: flex; align-items: center; gap: inherit; }
 .meta > * + *::before { content: ""; width: 3px; height: 3px; background: #626975; }
 .meta a:last-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #69717c; }
-.alternatives { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .45rem; color: var(--muted); font-size: .89rem; }
-.alternatives a { padding-block: .32rem; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #69717c; }
-.alternatives a:hover { color: var(--green); }
+.install-info { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .45rem; color: var(--muted); font-size: .89rem; }
+.install-info a { padding-block: .32rem; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #69717c; }
+.install-info a:hover { color: var(--green); }
 .release-summary { max-width: 52rem; color: var(--soft); font-size: 1.08rem; line-height: 1.55; margin: -1.15rem 0 2.35rem; }
 #install-notes { border-top: 1px solid var(--line); padding-top: 1.6rem; margin-top: 2.25rem; max-width: 26rem; scroll-margin-top: 2rem; }
 #install-notes p { color: var(--soft); font-size: 1rem; line-height: 1.58; margin-top: .9rem; }
 #install-notes strong { color: var(--fg); }
-.file-choice { display: flex; margin: 1.15rem 0; }
-.file-choice button { border: 1px solid #454850; padding: .6rem .75rem; flex: 1; background: var(--bg); font-weight: 600; }
-.file-choice button:first-child { border-radius: .4rem 0 0 .4rem; }
-.file-choice button:last-child { border-radius: 0 .4rem .4rem 0; }
-.file-choice [aria-pressed="true"] { background: var(--green); color: var(--bg); border-color: var(--green); }
 .coffee {
   display: inline-flex;
   align-items: center;
@@ -312,7 +307,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .intro .eyebrow, .lead { margin-inline: auto; }
   h1 { font-size: clamp(5.25rem, 15vw, 7.25rem); margin-block: 1.2rem 1.45rem; }
   .lead { max-width: 26rem; font-size: 1.08rem; }
-  .buttons, .meta, .alternatives { justify-content: center; }
+  .buttons, .meta, .install-info { justify-content: center; }
   .buttons { margin-top: 1.7rem; }
   .button { font-size: 1rem; padding-inline: 1.23rem; }
   .art { width: min(95%, 29rem); justify-self: center; }
@@ -375,7 +370,7 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 23rem) {
   nav a[href="#screenshots"] { display: none; }
   .meta { gap: .25rem; font-size: .69rem; }
-  .alternatives { gap: .36rem; font-size: .78rem; }
+  .install-info { gap: .36rem; font-size: .78rem; }
   .brand { font-size: 1.35rem; }
   nav { gap: .72rem; }
   .github { padding-inline: .52rem; }
