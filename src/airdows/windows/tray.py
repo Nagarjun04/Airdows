@@ -76,6 +76,67 @@ class AirdowsTrayApp:
         self.update_status = ""
         self.latest = None
         self._update_pending = False
+        self.package = None
+        self.downloading = False
+        self.shell = None
+        self.rules = None
+        self.engine.server.approve_switch = self.approve_switch
+
+    def stage(self, rollback=False, auto=False):
+        from .packages import previous_release, verified_installer
+
+        if self.downloading or (not rollback and not self.latest):
+            return
+        self.downloading = True
+        self.package = None
+        self.update_status = "Downloading and verifying Setup…"
+        version = self.latest
+
+        def download():
+            return verified_installer(previous_release() if rollback else version, rollback=rollback)
+
+        def ready(result):
+            self.downloading = False
+            if result is None:
+                self.update_status = "Download or verification failed. Try again."
+                return
+            self.package = result
+            self.update_status = f"Setup {self.package[0]} verified · unsigned"
+            if auto and self._icon:
+                self._icon.notify("Open Settings › Updates to upgrade.", self.update_status)
+
+        # Slow downloads must not hold the receiver's event loop open on Quit.
+        def worker():
+            try:
+                result = download()
+            except Exception:
+                log.warning("Update download or verification failed", exc_info=True)
+                result = None
+            self._post(ready, result)
+
+        threading.Thread(target=worker, name="Setup download", daemon=True).start()
+
+    def install(self):
+        import sys
+        from tkinter import messagebox
+
+        from . import packages
+
+        if not self.package:
+            return
+        if not getattr(sys, "frozen", False):
+            import os
+
+            os.startfile(str(self.package[1].parent))
+            return
+        if messagebox.askokcancel(
+            "Airdows",
+            f"Quit Airdows and open unsigned Setup {self.package[0]}?\n"
+            "The installer matches the published SHA-256. Playback will stop.",
+            parent=self._panel.tools.win,
+        ):
+            packages.pending = self.package
+            self.quit()
 
     def check_updates(self, auto=False):
         if self._update_pending:
@@ -92,12 +153,35 @@ class AirdowsTrayApp:
             self.update_status = (
                 f"Version {self.latest} is available" if self.latest else "You’re up to date"
             )
-            if auto and self.latest and self._icon and self.config.auto_updates:
+            if self.latest and self.config.auto_download and self.config.auto_updates:
+                self.stage(auto=auto)
+            elif auto and self.latest and self._icon and self.config.auto_updates:
                 self._icon.notify(
                     "See EQ & more settings › About for release notes.", self.update_status
                 )
 
         self._submit(asyncio.to_thread(check_update), ready)
+
+    async def approve_switch(self, host, name):
+        from .preferences import request_playback
+
+        loop = asyncio.get_running_loop()
+        result = loop.create_future()
+
+        def answer(choice):
+            if not result.done():
+                result.set_result(choice == "once")
+
+        self._post(
+            request_playback,
+            self._panel,
+            host,
+            False,
+            result,
+            lambda c: loop.call_soon_threadsafe(answer, c),
+            name or "iPhone",
+        )
+        return await result
 
     async def approve(self, host, verified):
         from .preferences import request_playback
@@ -147,6 +231,35 @@ class AirdowsTrayApp:
         self._pending.discard(future)
         callback(future)
 
+    def desktop_action(self, key):
+        if key == "show":
+            self._panel.show()
+        elif key == "mute":
+            self._panel.level.toggle()
+        elif key in ("previous", "next", "toggle"):
+            self._panel.mini.press(key)
+
+    def tray_click(self):
+        if self.engine.server.active_session:
+            if self._panel.floating:
+                self._panel.floating.win.lift()
+            else:
+                self._panel.compact(flyout=True)
+        else:
+            self._panel.show()
+
+    def maintenance(self):
+        import time
+
+        from .controls import dark_mode
+
+        self._panel.root.after(3500, self.maintenance)
+        if self.config.auto_updates and time.monotonic() >= self.next_update:
+            self.next_update = time.monotonic() + 86400
+            self.check_updates(auto=True)
+        if self.config.theme == "System" and self._panel.dark != dark_mode("System"):
+            self._panel.appearance(render_tray_icon(size=128, style=self.config.icon_style))
+
     def _tick(self):
         try:
             if self._instance and self._instance.take_show_request():
@@ -176,12 +289,19 @@ class AirdowsTrayApp:
         self._panel.mini.refresh_controls()
         if self._panel.floating:
             self._panel.floating.refresh()
+        if self._panel.widget:
+            self._panel.widget.refresh()
+        self._panel.level.refresh()
+        if self.shell:
+            self.shell.tick()
         self.media.refresh()
         if self._volume_check == 0 and self._panel.root.winfo_viewable():
+            if self.engine.status.state != PlaybackState.IDLE:
+                self._panel.network_note.configure(text=self._panel.health())
             if self.config.link_windows_volume and self.engine.status.state != PlaybackState.IDLE:
                 self._submit(self._volume_level(), self._volume_read)
             else:
-                self._panel.volume_text.configure(text="")
+                self._panel.volume_text.configure(text="App only")
         self._volume_check = (self._volume_check + 1) % 5
 
     async def _volume_level(self):
@@ -193,7 +313,7 @@ class AirdowsTrayApp:
         if self.engine.status.state == PlaybackState.IDLE or not self.config.link_windows_volume:
             return
         db = future.result()
-        label = f"Volume  {airplay_to_scalar(db):.0%}" if db is not None else "App only"
+        label = f"Windows {airplay_to_scalar(db):.0%}" if db is not None else "App only"
         self._panel.volume_text.configure(text=label)
 
     def set_volume_link(self, enabled):
@@ -341,11 +461,16 @@ class AirdowsTrayApp:
         address = self.engine.server.address
 
         def check():
-            self._post(self._network_checked, address, is_public_network(address))
+            from .firewall import check_firewall_rules
+
+            self._post(
+                self._network_checked, address, is_public_network(address), check_firewall_rules()
+            )
 
         threading.Thread(target=check, daemon=True).start()
 
-    def _network_checked(self, address, public):
+    def _network_checked(self, address, public, rules=None):
+        self.rules = rules
         self._checking = False
         if self.engine.server.address != address:
             self.check_network()
@@ -363,6 +488,7 @@ class AirdowsTrayApp:
         threading.Thread(target=configure, daemon=True).start()
 
     def _firewall_result(self, ok):
+        self.rules = ok
         self._panel.action.configure(state="normal")
         self._panel.note.configure(
             text=(
@@ -377,7 +503,8 @@ class AirdowsTrayApp:
 
     def _build_menu(self) -> Menu:
         return Menu(
-            MenuItem(self._status_label, lambda: self._post(self._panel.show), default=True),
+            MenuItem(self._status_label, lambda: self._post(self.tray_click), default=True),
+            MenuItem("Open Airdows", lambda: self._post(self._panel.show)),
             MenuItem(
                 self._now_playing_label,
                 None,
@@ -445,6 +572,15 @@ class AirdowsTrayApp:
         windll.user32.SetProcessDPIAware()
         set_app_id()
         self._panel = ReceiverPanel(self, render_tray_icon(size=128, style=self.config.icon_style))
+        import time
+
+        from .desktop import Desktop
+
+        self.next_update = time.monotonic() + 86400
+        try:
+            self.shell = Desktop(self)
+        except (AttributeError, OSError, ValueError):
+            log.warning("Desktop integration unavailable", exc_info=True)
         self._icon = pystray.Icon(
             "Airdows",
             icon=render_tray_icon(style=self.config.icon_style),
@@ -458,10 +594,14 @@ class AirdowsTrayApp:
             self._submit(self.engine.start(), self._started)
             if not background:
                 self._panel.show()
+            self._panel.show_widget()
+            self.maintenance()
             self._tick()
             self._panel.root.mainloop()
         finally:
             self._icon.stop()
+            if self.shell:
+                self.shell.close()
             self.media.close()
             self._panel.root.destroy()
             try:

@@ -84,7 +84,7 @@ def dark_mode(theme):
     return theme == "Dark"
 
 
-PANEL_HEIGHT = 648
+PANEL_HEIGHT = 700
 
 
 class Controls:
@@ -94,7 +94,7 @@ class Controls:
         self.scale = min(
             root.winfo_fpixels("1i") / 96,
             (root.winfo_screenheight() - 108) / PANEL_HEIGHT,
-            (root.winfo_screenwidth() - 16) / 420,
+            (root.winfo_screenwidth() - 16) / 666,
         )
         self.images = {}
 

@@ -22,13 +22,13 @@ def _fft_size(rate):
     return 4096 if rate <= 48000 else 8192
 
 
-def design_filter(rate, levels):
+def design_filter(rate, levels, peaks=()):
     """Design a minimum-phase FIR away from the device callback.
 
     Smooth transitions in log frequency have zero slope at each band's center.
     Keep the requested dB response. Peak protection follows the volume controls.
     """
-    if not any(levels):
+    if not any(levels) and not peaks:
         return None
     size = _fft_size(rate)
     hz = np.fft.rfftfreq(size * 4, 1 / rate)
@@ -37,6 +37,15 @@ def design_filter(rate, levels):
     mix = 0.5 - 0.5 * np.cos(np.pi * (position - band))
     db = np.asarray(levels, dtype=float)
     response = db[band] + (db[band + 1] - db[band]) * mix
+    # Sum bell responses in dB, then synthesize one minimum-phase FIR.
+    for center, gain, q in peaks:
+        if center >= rate / 2 or not gain:
+            continue
+        x = np.maximum(hz, 1e-6) / center
+        a = 10 ** (gain / 40)
+        detuning = (q * (x - 1 / x)) ** 2
+        response += 10 * np.log10((detuning + a * a) / (detuning + 1 / (a * a)))
+    response = np.clip(response, -36, 24)
     cep = np.fft.irfft(response * (np.log(10) / 20))
     half = len(cep) // 2
     cep[1:half] *= 2
@@ -49,12 +58,12 @@ def design_filter(rate, levels):
 class Equalizer:
     """Overlap-save stereo FIR with shared input history across changes."""
 
-    def __init__(self, rate, levels):
+    def __init__(self, rate, levels, peaks=()):
         self.rate = rate
         size = _fft_size(rate)
         self.history = np.zeros((3 * size // 4, 2), np.float32)
         self._block = np.empty((size, 2), np.float32)
-        self.filter = design_filter(rate, levels)
+        self.filter = design_filter(rate, levels, peaks)
         self._old = None
         self._length = max(2, round(0.025 * rate))
         self._fade = np.linspace(0, 1, self._length, dtype=np.float32)[:, None]

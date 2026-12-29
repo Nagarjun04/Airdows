@@ -8,6 +8,7 @@ import os
 import socket
 import tempfile
 import uuid
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -85,7 +86,7 @@ class AirdowsConfig:
     rooms: dict[str, dict] = field(default_factory=dict, repr=False)
     sync_role: str = "Independent"
     reference_ip: str = field(default="", repr=False)
-    theme: str = "Light"
+    theme: str = "System"
     icon_style: str = "Green"
     visualizer: bool = False
     always_on_top: bool = False
@@ -97,14 +98,109 @@ class AirdowsConfig:
     trusted_networks: list[str] = field(default_factory=list, repr=False)
     trusted_controllers: list[str] = field(default_factory=list, repr=False)
     auto_updates: bool = False
+    auto_download: bool = False
+    original: bool = False
+    normalize: bool = False
+    dynamic_bass: bool = False
+    crossfeed: bool = False
+    parametric: list = field(default_factory=list)
+    sound_profiles: dict = field(default_factory=dict, repr=False)
+    active_profile: str = ""
+    base_tuning: dict = field(default_factory=dict, repr=False)
+    follow_default: bool = False
+    allow_handoff: bool = False
+    shortcuts: dict = field(default_factory=dict)
+    idle_minutes: int = 0
+    desktop_widget: bool = False
+    backdrop: str = "Mica"
 
-    def __post_init__(self):
+    def tuning(self):
+        return {
+            key: deepcopy(getattr(self, key))
+            for key in (
+                "eq_db",
+                "eq_preamp_db",
+                "eq_bypass",
+                "parametric",
+                "normalize",
+                "dynamic_bass",
+                "crossfeed",
+            )
+        }
+
+    def load_tuning(self, values):
+        # Only the explicitly supported sound settings can be recalled by a device.
+        for key in self.tuning():
+            if key in values:
+                setattr(self, key, values[key])
+        self.validate_sound()
+
+    def activate_profile(self, name):
+        if self.active_profile == name and name in self.sound_profiles:
+            return False
+        if self.active_profile:
+            self.load_tuning(self.base_tuning)
+            self.active_profile = ""
+            self.base_tuning = {}
+        if name and name in self.sound_profiles:
+            self.base_tuning = self.tuning()
+            self.load_tuning(self.sound_profiles[name])
+            self.active_profile = name
+        return True
+
+    def validate_sound(self):
+        if not isinstance(self.parametric, list):
+            self.parametric = []
+        self.parametric = [
+            list(b)
+            for b in self.parametric[:6]
+            if isinstance(b, (list, tuple))
+            and len(b) == 3
+            and all(type(v) in (int, float) for v in b)
+            and 20 <= b[0] <= 20000
+            and -12 <= b[1] <= 12
+            and 0.2 <= b[2] <= 10
+        ]
+        for key in ("normalize", "dynamic_bass", "crossfeed", "eq_bypass"):
+            setattr(self, key, getattr(self, key) is True)
         if (
             not isinstance(self.eq_db, list)
             or len(self.eq_db) != 10
-            or not all(type(v) is int and -12 <= v <= 12 for v in self.eq_db)
+            or any(type(v) is not int or not -12 <= v <= 12 for v in self.eq_db)
         ):
             self.eq_db = [0] * 10
+        if type(self.eq_preamp_db) is not int:
+            self.eq_preamp_db = 0
+        self.eq_preamp_db = max(-12, min(0, self.eq_preamp_db))
+
+    def __post_init__(self):
+        self.validate_sound()
+        if not isinstance(self.sound_profiles, dict):
+            self.sound_profiles = {}
+        self.sound_profiles = {
+            name: v
+            for name, v in self.sound_profiles.items()
+            if isinstance(name, str) and isinstance(v, dict)
+        }
+        if self.active_profile and isinstance(self.base_tuning, dict):
+            self.load_tuning(self.base_tuning)
+        self.base_tuning = {}
+        self.active_profile = ""
+        if not isinstance(self.shortcuts, dict):
+            self.shortcuts = {}
+        if type(self.idle_minutes) is not int or not 0 <= self.idle_minutes <= 180:
+            self.idle_minutes = 0
+        if self.backdrop not in ("Solid", "Mica", "Acrylic"):
+            self.backdrop = "Solid"
+        for key in (
+            "auto_updates",
+            "auto_download",
+            "allow_handoff",
+            "desktop_widget",
+            "follow_default",
+            "original",
+        ):
+            setattr(self, key, getattr(self, key) is True)
         if not isinstance(self.rooms, dict):
             self.rooms = {}
         self.rooms = {
@@ -126,7 +222,6 @@ class AirdowsConfig:
             items = getattr(self, key)
             if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
                 setattr(self, key, [])
-        self.eq_preamp_db = max(-12, min(0, int(self.eq_preamp_db)))
         if type(self.boost_db) is not int or self.boost_db not in (0, 3, 6, 9, 12):
             self.boost_db = 0
         self.volume_limit = max(0, min(100, int(self.volume_limit)))

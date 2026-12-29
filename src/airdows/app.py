@@ -88,7 +88,7 @@ class AirdowsEngine:
         self._headphones = None
 
     def check_headphones(self):
-        if not self.config.follow_headphones:
+        if not self.config.follow_headphones and not self.config.follow_default:
             if self._headphones:
                 self.switch_output_device(self.config.output_device, temporary=True)
                 self._headphones = None
@@ -103,12 +103,22 @@ class AirdowsEngine:
             for k in ("headphone", "headset", "earbud", "airpods", "earphone", "buds")
         )
         target = (
-            name if is_headset and any(d.name == name for d in list_wasapi_output_devices()) else None
+            name
+            if (self.config.follow_default or is_headset)
+            and any(d.name == name for d in list_wasapi_output_devices())
+            else None
         )
         if target != self._headphones:
             self.switch_output_device(target or self.config.output_device, temporary=True)
             self._headphones = target
             self._notify()
+
+    def apply_profile(self):
+        if not self.config.active_profile and not self.config.sound_profiles:
+            return
+        name = self.player.endpoint_name or self.player.device_name
+        if (isinstance(name, str) or name is None) and self.config.activate_profile(name):
+            self.player.configure(self.config)
 
     def diagnostics(self):
         from . import __version__
@@ -126,7 +136,8 @@ class AirdowsEngine:
             "buffer_mode": self.config.buffer_mode,
             "channel": self.config.channel,
             "timing": "PTP" if self.server.ptp_available else "NTP",
-            "eq_active": any(self.player.levels),
+            "eq_active": bool(any(self.player.levels) or self.player.peaks),
+            "boost_db": self.player.boost_db,
             "eq_bypass": self.config.eq_bypass,
             "preamp_db": self.config.eq_preamp_db,
         }
@@ -141,6 +152,7 @@ class AirdowsEngine:
     def _on_session_start(self, client_name: str, cfg: AudioStreamConfig) -> None:
         with self._decoder_lock:
             actual_rate = self.player.start(cfg.sample_rate or 44100)
+            self.apply_profile()
             self._decoder = AudioDecoder(cfg, target_sample_rate=actual_rate)
             self._active_cfg = cfg
             self._bind_volume()
@@ -286,14 +298,21 @@ class AirdowsEngine:
 
     def switch_output_device(self, device_name: str | None, *, temporary=False) -> None:
         with self._decoder_lock:
+            # Preserve the previous linked level if the next device opens
+            # in exclusive mode. No endpoint volume is written by the switch.
+            level = self.read_volume() if self._active_cfg is not None else None
+            if level is not None:
+                self.player.set_volume_db(min(level, scalar_to_airplay(self.config.volume_limit / 100)))
             try:
                 new_rate = self.player.switch_device(device_name)
             finally:
                 self._bind_volume()
             if self._active_cfg is not None and self._decoder is not None:
-                self._decoder = AudioDecoder(self._decoder.cfg, target_sample_rate=new_rate)
+                if self._decoder.target_sample_rate != new_rate:
+                    self._decoder = AudioDecoder(self._decoder.cfg, target_sample_rate=new_rate)
                 if self._active_cfg.stream_type == STREAM_TYPE_BUFFERED:
                     self.player.set_paused(self.status.state == PlaybackState.PAUSED)
+        self.apply_profile()
         if temporary:
             return
         self._headphones = None

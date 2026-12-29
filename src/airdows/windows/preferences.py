@@ -20,6 +20,7 @@ from ..updates import PROFILE, RELEASES, SUPPORT
 from .access import network_id
 from .artwork import ACCENT, INK, MUTED, PAPER, RULE, WHITE, rounded
 from .miniplayer import _fit, decode_cover, record_icon, transport_icon
+from .options import Options
 from .volume import app_mixer_level
 
 ROOM_KEYS = (
@@ -32,7 +33,7 @@ ROOM_KEYS = (
 )
 
 
-def window(panel, title, width, height):
+def window(panel, title, width, height, *, visible=True):
     win = tk.Toplevel(panel.root, bg=panel.color(WHITE))
     win.withdraw()
     win.title(title)
@@ -41,11 +42,15 @@ def window(panel, title, width, height):
     x = max(0, (win.winfo_screenwidth() - w) // 2)
     y = max(0, (win.winfo_screenheight() - h) // 2 - panel.px(20))
     win.geometry(f"{w}x{h}+{x}+{y}")
-    win.deiconify()
+    from .desktop import backdrop
+
+    backdrop(win, panel.dark, panel.app.config.backdrop)
+    if visible:
+        win.deiconify()
     return win
 
 
-def request_playback(panel, host, verified, result, answer):
+def request_playback(panel, host, verified, result, answer, switch=None):
     if result.done():
         return
     win = window(panel, "Airdows", 404, 174)
@@ -55,11 +60,26 @@ def request_playback(panel, host, verified, result, answer):
         win.destroy()
         answer(choice)
 
-    panel.label(win, "Allow AirPlay playback?", 20, 14, 364, 32, 19, bold=True)
-    panel.label(win, f"Request from {host}", 20, 50, 364, 24, 14)
     panel.label(
         win,
-        "Verified pairing" if verified else "Unverified device  ·  Allow only if you recognize it.",
+        "Replace current playback?" if switch else "Allow AirPlay playback?",
+        20,
+        14,
+        364,
+        32,
+        19,
+        bold=True,
+    )
+    panel.label(
+        win, (f"{switch[:22]}  ·  {host}" if switch else f"Request from {host}"), 20, 50, 364, 24, 14
+    )
+    panel.label(
+        win,
+        "Switching disconnects the current sender."
+        if switch
+        else "Verified pairing"
+        if verified
+        else "Unverified device  ·  Allow only if you recognize it.",
         20,
         77,
         364,
@@ -70,7 +90,17 @@ def request_playback(panel, host, verified, result, answer):
     panel.button(win, "Deny", done, 18, 115, 82, 40, pill=PAPER)
     if verified:
         panel.button(win, "Trust device", lambda: done("trust"), 107, 115, 133, 40, pill=PAPER)
-    panel.button(win, "Allow once", lambda: done("once"), 246, 115, 140, 40, pill=ACCENT, color=WHITE)
+    panel.button(
+        win,
+        "Switch" if switch else "Allow once",
+        lambda: done("once"),
+        246,
+        115,
+        140,
+        40,
+        pill=ACCENT,
+        color=WHITE,
+    )
     win.protocol("WM_DELETE_WINDOW", done)
     win.bind("<Escape>", lambda _: done())
 
@@ -84,12 +114,22 @@ def request_playback(panel, host, verified, result, answer):
 
 
 class Floating:
-    def __init__(self, panel):
+    def __init__(self, panel, *, flyout=False, widget=False):
+        from .level import Level
+
         self.panel = panel
-        self.win = win = window(panel, "Airdows", 372, 118)
-        win.attributes("-topmost", panel.app.config.always_on_top)
-        win.protocol("WM_DELETE_WINDOW", panel.hide)
-        win.bind("<Escape>", lambda _: panel.hide())
+        self.widget = widget
+        self.flyout = flyout
+        self.win = win = window(panel, "Airdows", 372, 164, visible=False)
+        if flyout or widget:
+            win.overrideredirect(True)
+            win.geometry(
+                f"+{max(0, win.winfo_screenwidth() - panel.px(394))}+{panel.px(48) if widget else max(0, win.winfo_screenheight() - panel.px(242))}"
+            )
+        self.level = Level(panel, win, 14, 121, 344)
+        win.attributes("-topmost", flyout or (panel.app.config.always_on_top and not widget))
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Escape>", lambda _: self.close())
         self.cover = panel.label(win, "", 14, 15, 88, 88)
         self.title = panel.label(win, "", 117, 11, 154, 26, 16, bold=True)
         self.artist = panel.label(win, "", 117, 38, 235, 20, 13, color=MUTED)
@@ -104,9 +144,47 @@ class Floating:
         self.pin = panel.button(win, "", self.toggle_pin, 293, 67, 69, 30, pill=PAPER, size=12)
         self.last = None
         self.refresh()
+        if widget:
+            self.pin.configure(text="Close", command=self.close)
+
+            def grab(e):
+                self.drag = (e.x_root - win.winfo_x(), e.y_root - win.winfo_y())
+
+            def move(e):
+                win.geometry(f"+{max(0, e.x_root - self.drag[0])}+{max(0, e.y_root - self.drag[1])}")
+
+            for handle in (self.title, self.cover, self.artist):
+                handle.bind("<Button-1>", grab)
+                handle.bind("<B1-Motion>", move)
+                handle.configure(cursor="fleur")
+        win.deiconify()
+        if flyout:
+            win.focus_force()
+            win.bind("<FocusOut>", lambda e: win.after(100, self.dismiss))
+
+    def dismiss(self):
+        if self.win.winfo_exists():
+            focus = self.win.focus_displayof()
+            if focus and focus.winfo_toplevel() == self.win:
+                return
+            self.close()
+
+    def close(self):
+        if self.widget:
+            self.panel.app.config.desktop_widget = False
+            self.panel.app.config.save()
+            self.panel.widget = None
+            if self.panel.tools.tab == "Player":
+                self.panel.tools.page("Player")
+        elif self.panel.floating is self:
+            self.panel.floating = None
+        self.win.destroy()
 
     def toggle_pin(self):
         cfg = self.panel.app.config
+        if self.flyout:
+            self.panel.compact()
+            return
         cfg.always_on_top = not cfg.always_on_top
         cfg.save()
         self.win.attributes("-topmost", cfg.always_on_top)
@@ -114,12 +192,15 @@ class Floating:
 
     def refresh(self):
         p = self.panel
+        self.level.refresh()
         state = p.app.engine.status
         mini = p.mini
         paused = state.state == PlaybackState.PAUSED
         owner = p.app.engine.server.active_session
         active = owner.controls(paused) if owner else {}
+        private = p.app.config.private_listening and (self.flyout or self.widget)
         snapshot = (
+            private,
             state.track_title,
             state.track_artist,
             mini.png,
@@ -132,16 +213,32 @@ class Floating:
         if self.last == snapshot:
             return
         self.last = snapshot
-        cover = decode_cover(mini.png, p.px(88)) if mini.png else None
+        cover = decode_cover(mini.png, p.px(88)) if mini.png and not private else None
         self.photo = ImageTk.PhotoImage(rounded(cover or record_icon(p.px(88)), p.px(12)))
         self.cover.configure(image=self.photo)
         self.title.configure(
-            text=_fit(self.title, state.track_title or p.app.config.speaker_name, p.px(150))
+            text=_fit(
+                self.title,
+                p.app.config.speaker_name if private else state.track_title or p.app.config.speaker_name,
+                p.px(150),
+            )
         )
         self.artist.configure(
-            text=_fit(self.artist, state.track_artist or p.app.status_text(), p.px(225))
+            text=_fit(
+                self.artist,
+                p.app.status_text() if private else state.track_artist or p.app.status_text(),
+                p.px(225),
+            )
         )
-        self.pin.configure(text="Unpin" if p.app.config.always_on_top else "Pin")
+        self.pin.configure(
+            text="Close"
+            if self.widget
+            else "Float"
+            if self.flyout
+            else "Unpin"
+            if p.app.config.always_on_top
+            else "Pin"
+        )
         for key, button in self.buttons.items():
             action = ("play" if paused else "pause") if key == "toggle" else key
             enabled = key in active and not mini.busy
@@ -149,16 +246,29 @@ class Floating:
             button.configure(image=button.photo, state="normal" if enabled else "disabled")
 
 
-class Preferences:
-    tabs = ("Sound", "Rooms", "Player", "Access", "Live", "About")
+class Preferences(Options):
+    tabs = (
+        "General",
+        "Sound",
+        "Studio",
+        "Signal",
+        "Rooms",
+        "Player",
+        "Access",
+        "Live",
+        "Windows",
+        "Updates",
+        "About",
+    )
 
     def __init__(self, panel):
         self.p = panel
         self.app = panel.app
         self.cfg = self.app.config
         self.engine = self.app.engine
-        self.win = win = window(panel, "Airdows settings", 666, 504)
-        win.bind("<Escape>", lambda _: win.destroy())
+        self.win = win = window(panel, "Airdows settings", 666, 504, visible=False)
+        win.bind("<Escape>", lambda _: panel.page(False))
+        win.protocol("WM_DELETE_WINDOW", lambda: panel.page(False))
         bar = panel.place(tk.Frame(win, bg=panel.color(PAPER)), 0, 0, 165, 504)
         panel.place(tk.Label(bar, image=panel.logo, bg=panel.color(PAPER), bd=0), 16, 22, 30, 30)
         panel.label(bar, "Airdows", 54, 22, 105, 30, 18, bold=True, bg=PAPER)
@@ -169,9 +279,9 @@ class Preferences:
                 "    " + name,
                 lambda k=name: self.page(k),
                 10,
-                78 + n * 45,
+                61 + n * 35,
                 145,
-                38,
+                33,
                 bg=PAPER,
                 color=INK,
                 anchor="w",
@@ -187,15 +297,28 @@ class Preferences:
     def page(self, tab):
         self.tab = tab
         if self.body:
-            self.body.destroy()
+            if self.body in (self.p.settings, self.p.signal):
+                self.body.place_forget()
+            else:
+                self.body.destroy()
         for key, button in self.links.items():
             color = self.p.color(ACCENT if tab == key else MUTED)
             button.configure(
                 fg=color, activeforeground=color, text=("  ●  " if tab == key else "      ") + key
             )
+        if tab in ("General", "Signal"):
+            self.body = self.p.place(
+                self.p.settings if tab == "General" else self.p.signal, 165, 0, 501, 504
+            )
+            if tab == "Signal":
+                self.signal()
+            return
         self.body = self.p.place(tk.Frame(self.win, bg=self.p.color(WHITE)), 165, 0, 501, 504)
         title = {
             "Sound": "Sound",
+            "Studio": "Listening studio",
+            "Windows": "Windows & shortcuts",
+            "Updates": "Updates & rollback",
             "Rooms": "Speakers & rooms",
             "Player": "Player & appearance",
             "Access": "Access & privacy",
@@ -244,13 +367,17 @@ class Preferences:
             str(getattr(self.cfg, key)), items, callback or (lambda v: self.set(key, v)), 279, y, 198
         )
 
-    def toggle(self, label, key, y, callback=None):
-        self.label(label, y + 2, 14, True, INK, w=366)
+    def toggle(self, label, key, y, callback=None, *, x=24):
+        self.label(label, y + 2, 14, True, INK, x=x, w=408 - x)
         value = tk.BooleanVar(self.win, value=getattr(self.cfg, key))
         btn = self.p.switch(self.body, label, value, lambda: (callback or self.set)(key, value.get()), y)
         self.p.place(btn, 422, y, 54, 36)
 
     def set(self, key, value):
+        if key == "auto_updates" and not value:
+            self.cfg.auto_download = False
+        if key in ("eq_db", "boost_db", "eq_preamp_db"):
+            self.cfg.original = False
         setattr(self.cfg, key, value)
         self.cfg.save()
         if key in ("theme", "icon_style"):
@@ -261,6 +388,11 @@ class Preferences:
             self.p.advanced("Player")
         elif key in (
             "eq_db",
+            "parametric",
+            "dynamic_bass",
+            "normalize",
+            "crossfeed",
+            "original",
             "eq_preamp_db",
             "eq_bypass",
             "boost_db",
@@ -472,6 +604,7 @@ class Preferences:
         levels = [g.get() for g in self.gains]
         if levels != self.cfg.eq_db:
             self.cfg.eq_db = levels
+            self.cfg.original = False
             self.cfg.eq_bypass = False
             self.preset.configure(text=preset_name(levels) + "   ▾")
             self.compare.configure(text="Bypass EQ")
@@ -500,6 +633,7 @@ class Preferences:
     def select_preset(self, name):
         self.cfg.eq_bypass = False
         if name == "Flat":
+            self.cfg.parametric = []
             self.cfg.eq_preamp_db = 0
         self.set("eq_db", list(PRESETS[name]))
 
@@ -543,7 +677,8 @@ class Preferences:
             198,
         )
         self.separator(332)
-        self.label("Room profiles", 343, 15, True, INK)
+        self.label("Room profiles", 343, 15, True, INK, w=233)
+        self.action("Calibrate sync…", self.calibrate, 278, 337, 201)
         self.label("Recall the output, level, delay, stereo channel and clock role.", 373, 13)
         self.action("Save as…", self.save_room, 20, 420, 135, True)
         self.menu("Load", list(self.cfg.rooms), self.load_room, 171, 420, 144)
@@ -626,7 +761,8 @@ class Preferences:
             376,
             224,
         )
-        self.action("Open compact player", self.p.compact, 22, 443, 455, True)
+        self.action("Compact player", self.p.compact, 22, 443, 217, True)
+        self.toggle("Desktop widget", "desktop_widget", 443, self.widget, x=254)
 
     def access(self, key=None, value=None, **kwargs):
         if key:
@@ -700,13 +836,9 @@ class Preferences:
         self.toggle("Stop receiving when Windows locks", "lock_receiver", 325, self.access)
         self.toggle("Private listening", "private_listening", 370)
         self.label("Hides tracks from Quick Settings, the tray and notifications.", 406, 13)
-        self.label(
-            self.engine.server.blocked or "Access changes disconnect active senders.",
-            446,
-            13,
-            True,
-            ACCENT,
-        )
+        self.toggle("Allow requests to switch senders", "allow_handoff", 445)
+        if self.engine.server.blocked:
+            self.label(self.engine.server.blocked, 20, 12, True, ACCENT, x=295, w=188)
 
     def build_live(self):
         self.toggle("Show frequency spectrum", "visualizer", 59)
@@ -728,7 +860,8 @@ class Preferences:
             self.rows.append(
                 self.p.label(self.body, "", 251, 229 + i * 32, 223, 32, 13, bold=True, anchor="e")
             )
-        self.action("Export anonymous diagnostics…", self.export, 22, 442, 455)
+        self.action("Connection check", self.connection_check, 22, 442, 214)
+        self.action("Export diagnostics…", self.export, 246, 442, 231)
 
     def export(self):
         target = filedialog.asksaveasfilename(
@@ -749,8 +882,8 @@ class Preferences:
         self.label(f"Version {__version__}   ·   Free and open source   ·   MIT", 60, 14)
         self.separator(113)
         self.label("Software updates", 126, 16, True, INK)
-        self.toggle("Check GitHub when Airdows starts", "auto_updates", 165)
-        self.label("Downloads and installation always stay manual.", 198, 13)
+        self.toggle("Check for updates at startup and daily", "auto_updates", 165)
+        self.label("Open Updates for verified downloads and rollback.", 198, 13)
         self.action("Check for updates", self.app.check_updates, 21, 242, 220, True)
         self.action("GitHub Releases  ↗", lambda: webbrowser.open(RELEASES), 251, 242, 225)
         self.version_text = self.label(self.app.update_status, 288, 13, True, ACCENT)
@@ -762,7 +895,16 @@ class Preferences:
 
     def live(self):
         self.win.after(150, self.live)
-        if self.tab == "Sound":
+        if not self.win.winfo_viewable():
+            return
+        if self.tab == "Signal":
+            self.signal()
+        elif self.tab == "Updates":
+            self.update_text.configure(text=self.app.update_status or "Updates are optional.")
+            self.show_downloads()
+        elif self.tab == "Windows":
+            self.timer_label.configure(text=self.timer_text())
+        elif self.tab == "Sound":
             self.meter()
             if not self._mixer_tick:
                 self.update_mixer()

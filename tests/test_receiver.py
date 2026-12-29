@@ -276,6 +276,75 @@ async def test_hotspot_round_trip_republishes_timing_and_negotiates_on_existing_
         assert not server.ptp_available
 
 
+async def test_approved_handoff_keeps_first_sender_until_consent():
+    cfg = AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False, allow_handoff=True)
+    server = AirPlayServer(cfg)
+    setup = {"streams": [{"type": 103, "audioFormat": 1 << 23}]}
+    answers = iter([False, True])
+    decisions = []
+
+    async def approve(host, name):
+        decisions.append(host)
+        assert server.active_session is original and original.has_audio
+        return next(answers)
+
+    server.approve_switch = approve
+    with patch.object(AirPlayAdvertiser, "start"):
+        port = await server.start()
+    conns = []
+    try:
+        for _ in range(3):
+            conns.append(await asyncio.open_connection("127.0.0.1", port))
+        first, denied, accepted = conns
+        assert (await _send(first, "SETUP", setup))[0] == 200
+        original = server.active_session
+        server.set_timer(15)
+        assert (await _send(denied, "SETUP", setup))[0] == 453
+        assert server.active_session is original and original.has_audio
+        assert (await _send(accepted, "SETUP", {"timingProtocol": "NTP"}))[0] == 200
+        assert len(decisions) == 1
+        assert (await _send(accepted, "SETUP", setup))[0] == 200
+        assert decisions == ["127.0.0.1"] * 2
+        assert await asyncio.wait_for(first[0].read(), 2) == b""
+        assert not original.has_audio and server.active_session.has_audio
+        server.sleep_deadline = 1
+        await server.check_timers()
+        assert server.active_session and not server.sleep_deadline
+        server.set_timer(15)
+        server.sleep_deadline = 1
+        await server.check_timers()
+        assert await asyncio.wait_for(accepted[0].read(), 2) == b""
+        assert server.active_session is None
+    finally:
+        for _, writer in conns:
+            writer.close()
+        await server.stop()
+
+
+async def test_recovery_and_idle_disconnect_on_same_network():
+    server = AirPlayServer(
+        AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False, idle_minutes=5)
+    )
+    with patch.object(AirPlayAdvertiser, "start") as publish:
+        port = await server.start()
+        conn = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            setup = {"streams": [{"type": 103, "audioFormat": 1 << 23}]}
+            assert (await _send(conn, "SETUP", setup))[0] == 200
+            owner = server.active_session
+            server.wake = True
+            await server.recover()
+            assert not server.wake and publish.call_count >= 2
+            assert server.active_session is owner
+            owner.last_packet_at -= 301
+            await server.check_timers()
+            assert await asyncio.wait_for(conn[0].read(), 2) == b""
+            assert server.active_session is None
+        finally:
+            conn[1].close()
+            await server.stop()
+
+
 async def test_changing_network_releases_previous_audio_owner():
     server = AirPlayServer(AirdowsConfig(port=0, enable_ptp=False))
     setup = {"streams": [{"type": 103, "audioFormat": 1 << 23}]}

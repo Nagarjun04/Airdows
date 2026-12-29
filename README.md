@@ -9,9 +9,11 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.8.3
+## Airdows 0.9.0
 
-For AirPlay streams that sound quieter than direct Windows playback, open **EQ & more settings → Sound**. Check the Airdows mixer level and try **Quiet audio boost**. This release includes the expanded ALAC support, native PCM output and smoother clock corrections from 0.8.2.
+Resize the player, click the stream badge to see the audio path, or click the tray icon during playback for quick controls. The slider and mute button on the player adjust Airdows alone. Phone volume sync in shared mode still controls the Windows output.
+
+For quiet streams, open **EQ & more settings → Sound** to check the Windows mixer level. Open **Studio** to try automatic level matching or compare your tuning with the original at a similar volume. The new sound effects are off by default.
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
@@ -24,17 +26,25 @@ Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-cl
 | Page | What you can do |
 | --- | --- |
 | Sound | Adjust the ten-band equalizer, choose a preset or compare with EQ bypassed. Adaptive adds buffering after underruns. Low latency reduces local prebuffering to 55 ms when the sender supplies no usable clock. |
-| Rooms | Save profiles with your output, level, extra delay, stereo channel and clock role. See [two-PC setup](#using-two-pcs). |
-| Player | Choose a theme and speaker icon, favourite outputs or enable track notifications. Headphone following recognizes common headphone names when Windows changes its default output. Some newly attached devices require reopening Airdows. |
-| Access | Approve playback, require a PIN with compatible senders, trust Windows networks, stop receiving on lock or disconnect a sender. Private listening hides tracks from Windows media controls, tray labels and new notifications. |
+| Studio | Add up to six parametric EQ bands, try dynamic bass or headphone crossfeed, and save EQ and effects for the current output. |
+| Signal | See the incoming codec and bitrate, Windows PCM format, processing and selected device. |
+| Rooms | Use **Calibrate sync** to adjust one PC against another. Save profiles with your output, level, extra delay, stereo channel and clock role. See [two-PC setup](#using-two-pcs). |
+| Player | Choose a theme and speaker icon, favourite outputs or enable track notifications and a draggable desktop widget. Headphone following recognizes common headphone names when Windows changes its default output. Some newly attached devices require reopening Airdows. |
+| Access | Approve playback, require a PIN with compatible senders, trust Windows networks, stop receiving on lock or approve switching to a second sender. Private listening hides tracks from Windows media controls, tray labels and new notifications. |
 | Live | See output mode, resampling, buffer depth, driver latency, underruns, clock error, UDP sequence gaps and reference round trip. Enable the spectrum or export a JSON report without track or device names. |
-| About | Check GitHub manually or at startup, open the author's [GitHub profile](https://github.com/Nagarjun04) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
+| Windows | Assign system-wide shortcuts, set a sleep timer for the connected sender, disconnect after inactivity or follow the Windows default output. Mica and Acrylic frame effects depend on Windows settings and version. |
+| Updates | Check for new releases or download an earlier installer. Automatic checks and downloads are opt-in. |
+| About | Open the author's [GitHub profile](https://github.com/Nagarjun04) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
 
 ### Tuning the sound
 
 <img src="docs/preview/equalizer.png" width="600" alt="Sound settings with the Laptop curve, preamp and EQ bypass controls">
 
 Start at a comfortable volume. Choose **Laptop** for more emphasis around 125–250 Hz and clearer vocals, or try **Bass Boost** with headphones or larger speakers. **Bypass EQ** lets you compare the original sound without losing your curve. **Flat** resets all bands and preamp gain to zero. Double-click a band to reset it or use the up and down arrow keys for 1 dB adjustments.
+
+**Studio → Original** bypasses EQ, boost and listening effects. Volume, channel selection, clock correction, rate conversion and peak protection still apply. The comparison menu alternates between original and processed sound with the louder side attenuated. Turning comparison off restores your normal levels.
+
+Automatic level matching estimates stereo power over time, ignores silence and adjusts gain between −9 and +6 dB. Dynamic bass adds low frequencies at quieter levels. Crossfeed blends a small, delayed portion of the opposite channel for headphones. These effects change playback sound. They cannot recover detail lost before the audio reached Airdows.
 
 ### When streaming sounds quieter than Windows
 
@@ -64,6 +74,8 @@ Setup installs for your Windows account. Uninstall leaves speaker preferences, p
 
 The optional [portable Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) runs directly without an uninstall entry. When switching from portable, quit the old copy and start the installed version from Start. If you previously enabled automatic startup, turn it off in the old copy first. Both versions share your settings. You can delete the old portable file once the installed copy works.
 
+Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Older versions may ignore newer settings. The portable edition uses the same Setup wizard for these downloads.
+
 Both downloads are **unsigned**. Windows may display a publisher or SmartScreen warning. Compare `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
 
 <details>
@@ -89,6 +101,8 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename speaker** in the tray menu to give the speaker a name like *Desk*.
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.
 3. Select **Output** in Airdows to choose speakers or headphones. Use **Hide to tray** to keep listening. Closing the window also leaves the receiver running. Choose **Quit** to disconnect.
+
+After sleep or a Wi-Fi change, Airdows refreshes discovery. If the phone ended the session, select the speaker again. **Live → Connection check** shows the receiver address, timing and whether both Airdows firewall rules are enabled. In **Access**, enable **Allow requests to switch senders** to get a local confirmation before replacing a stream. Only one sender can play at a time.
 
 Open Airdows from Start or your desktop shortcut at any time. If it’s already in the tray, the same window reopens while your stream continues. **Quit** stops the receiver.
 
@@ -131,13 +145,13 @@ To try another **Audio mode**, switch to **iPhone Speaker**, choose a mode in Ai
 
 Both lossless modes are experimental. Some iPhones or apps may refuse to connect. Return to **Automatic** and reselect the speaker if needed.
 
-During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. **Lossy** identifies AAC or Opus. The label follows the audio reaching playback, even when a sender changes formats between songs. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
+During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. **Lossy** identifies AAC or Opus. The label follows the audio reaching playback, even when a sender changes formats between songs. Click the badge to open **Signal**. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
 
-- **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
-- **Output** shows the stereo PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps for shared 32-bit float or 2,304 kbps for native packed 24-bit playback. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
+- **AirPlay input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
+- **Windows output** shows the stereo PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps for shared 32-bit float or 2,304 kbps for native packed 24-bit playback. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
 - Check **Audio details** to see when Windows uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
 
-Automatic advertises stereo ALAC at 16 or 24 bits and 44.1 or 48 kHz, alongside buffered AAC stereo. The [playback tests](tests/test_playback_fidelity.py) check all four ALAC combinations, AAC decoding and native PCM packing. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
+Automatic advertises stereo ALAC at 16 or 24 bits and 44.1 or 48 kHz, alongside buffered AAC stereo. The [playback tests](tests/test_playback_fidelity.py) check all four ALAC combinations, AAC decoding and native PCM packing. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **AirPlay input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
 
 For **Dolby Atmos**, open **Audio details** to see which spatial sound modes Windows reports for your output and which one is active. Choose **Open Sound settings**, select the device, and check [Spatial sound](https://support.microsoft.com/en-us/windows/hardware/drivers/how-to-turn-on-spatial-sound-in-windows). Dolby Access may be required. Airdows delivers stereo to Windows. It does not decode or pass through native Atmos objects or turn a stereo song into an Atmos mix.
 

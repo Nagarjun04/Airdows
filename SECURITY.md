@@ -20,13 +20,15 @@ Open **EQ & more settings → Access**. Admission changes disconnect active send
 - **Stop receiving when Windows locks** checks the current Windows session, stops advertising and drops playback. The phone may need to reselect the speaker after unlocking.
 - **Private listening** clears the Windows media session and suppresses new notifications and tray track details. It keeps the local player visible when opened. It cannot erase older Windows notifications.
 - **Reference** opts into a read-only HTTP timing response on the existing control port for directly connected private IPv4 peers, even with PIN protection. It exposes an estimated delay and a hash of the active timeline ID. **Follow** queries only the configured private peer. These timing reports are unauthenticated. Use Independent on networks where another device could interfere with sync.
-- The optional update checker requests GitHub release metadata over HTTPS using the Windows client. It sends no device settings or track data. No update is downloaded or executed automatically. Profile, donation and release buttons open fixed URLs in your browser.
+- The optional update checker requests GitHub release metadata over HTTPS using the Windows client. It sends no device settings or track data. Automatic checks and downloads are separate opt-in settings. Setup downloads use Windows HTTPS with a GitHub host allowlist, version and size checks, and SHA-256 verification against the asset digest and release checksums. Both hashes come from the same repository. A compromised publisher account could change both. Installation requires local confirmation and a fresh hash check before opening Setup. Rolling back can reintroduce older bugs. Profile, donation and release buttons open fixed URLs in your browser.
 
 ## Protect your data
 
 The optional PIN, trusted identifiers, preferences and room details are stored in plain text in the user settings file. Keep this file private.
 
 The Windows media session makes the current title, artist, album and thumbnail available to Windows media controls, including system surfaces outside the tray window. While **Sync iPhone with Windows volume** is enabled, the connected audio sender can change the Windows volume of the active output for all apps. Disable it to keep phone volume changes local to Airdows. Only use Airdows on a trusted network.
+
+Sender switching is off by default. An incoming stream must pass the configured access checks and receive local confirmation to replace an active stream, even for remembered devices. A displayed device name is supplied by the sender.
 
 Airdows displays sender artwork from memory. It does not fetch cover URLs or save cover files. The mini player sends AirPlay 2 commands over the audio session's event channel. For classic senders, a button press can resolve a local DACP service and send an HTTP control request to that sender's address. Use classic mode only on a trusted local network.
 

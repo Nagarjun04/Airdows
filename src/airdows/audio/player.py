@@ -18,6 +18,7 @@ from ..protocol.timing import PlaybackClock, PtpClockService
 from .drift import BLOCK_SIZE as _BLOCK_SIZE
 from .drift import ClockSlew
 from .effects import Equalizer, PeakGuard, PlaybackBoost, design_filter
+from .listening import Listening
 from .native import IntegerOutput
 from .quality import AudioQuality
 
@@ -163,6 +164,7 @@ class AudioPlayer:
         self._output_latency = 0.0
         self.sync_active = False
         self.playing_quality: AudioQuality | None = None
+        self.endpoint_name = None
         self._stream: sd.OutputStream | sd.RawOutputStream | None = None
         self._output_format = "float32"
         self._sample_rate = 44100
@@ -176,6 +178,10 @@ class AudioPlayer:
         self._started = False
         self._paused = False
 
+        self.peaks = ()
+        self.compare = ""
+        self.enhancements = (False, False, False)
+        self.muted = False
         self.levels = (0,) * 10
         self.boost_db = 0
         self._reset_output()
@@ -192,7 +198,8 @@ class AudioPlayer:
         self.dac_ms = 0.0
 
     def _reset_output(self):
-        self.eq = Equalizer(self._sample_rate, self.levels)
+        self.eq = Equalizer(self._sample_rate, self.levels, self.peaks)
+        self.listening = Listening(self._sample_rate)
         self.guard = PeakGuard(self._sample_rate)
         self.boost = PlaybackBoost(self._sample_rate)
         self._scratch = np.empty((_BLOCK_SIZE + self.guard.lookahead, 2), np.float32)
@@ -204,15 +211,24 @@ class AudioPlayer:
     def configure(self, config):
         levels = (
             (0,) * 10
-            if config.eq_bypass
+            if config.eq_bypass or config.original
             else tuple(level + config.eq_preamp_db for level in config.eq_db)
         )
-        if levels != self.levels:
-            response = design_filter(self._sample_rate, levels)
+        peaks = () if config.eq_bypass or config.original else tuple(map(tuple, config.parametric))
+        if levels != self.levels or peaks != self.peaks:
+            response = design_filter(self._sample_rate, levels, peaks)
             with self._lock:
                 self.levels = levels
+                self.peaks = peaks
                 self.eq.change(response, self._started and not self._prebuffering)
-        self.boost_db = config.boost_db
+        self.enhancements = (
+            (False,) * 3
+            if config.original
+            else (config.normalize, config.dynamic_bass, config.crossfeed)
+        )
+        if config.original:
+            self.compare = ""
+        self.boost_db = 0 if config.original else config.boost_db
         self.exclusive = config.exclusive
         self.mode = config.buffer_mode
         self.channel = config.channel
@@ -225,6 +241,9 @@ class AudioPlayer:
     def stats(self):
         with self._lock:
             return {
+                "normalization_db": round(self.listening.level_db, 1),
+                "speaker_level": round(self.master_volume * 100),
+                "muted": self.muted,
                 "output_hz": self._sample_rate if self._started else None,
                 "exclusive": self.exclusive_active,
                 "queued_ms": round(self._queued_frames * 1000 / self._sample_rate, 1),
@@ -337,6 +356,8 @@ class AudioPlayer:
                 latency = getattr(stream, "latency", 0)
                 self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
                 self._sample_rate = round(stream.samplerate)
+                with contextlib.suppress(Exception):
+                    self.endpoint_name = self.active_output_name()
                 self._fade = self._gain_ramp(self._sample_rate)
                 self._reset_output()
                 self.exclusive_active = settings is not None
@@ -368,12 +389,27 @@ class AudioPlayer:
         previous = self.device_name
         self.device_name = device_name
         if self._started:
+            old_rate = self._sample_rate
+            with self._lock:
+                queued, self._queue = self._queue, deque()
+                frames, self._queued_frames = self._queued_frames, 0
+                paused = self._paused
+                prime = self._prebuffering
             try:
-                return self.start(self._sample_rate)
+                return self.start(old_rate)
             except RuntimeError:
                 self.device_name = previous
-                self.start(self._sample_rate)
+                self.start(old_rate)
                 raise
+            finally:
+                if self._started and self._sample_rate == old_rate:
+                    for block in queued:
+                        if block.quality:
+                            block.quality = replace(block.quality, output_format=self._output_format)
+                    with self._lock:
+                        self._queue, self._queued_frames = queued, frames
+                        self._paused, self._prebuffering = paused, prime
+                        self._recover = True
         _, rate = resolve_output_device(device_name)
         return rate
 
@@ -407,6 +443,7 @@ class AudioPlayer:
             self.samples = None
             self.peer_ms = self.timeline = self.peer_timeline = 0
             self.eq.reset()
+            self.listening.reset()
             self.guard.reset()
             self.boost.position = 0
             self._slew.reset()
@@ -425,6 +462,7 @@ class AudioPlayer:
         """Close the WASAPI stream and clear buffers."""
         self.flush()
         self.exclusive_active = False
+        self.endpoint_name = None
         self._output_format = "float32"
         self.dac_ms = 0.0
         self._started = False
@@ -449,7 +487,7 @@ class AudioPlayer:
         return np.linspace(0, 1, max(2, round(rate * 0.005)), dtype=np.float32)[:, None]
 
     def _apply_gain(self, samples: np.ndarray) -> None:
-        gain = min(1.0, self._airplay_gain * self.master_volume)
+        gain = 0.0 if self.muted else min(1.0, self._airplay_gain * self.master_volume)
         previous = self._applied_gain
         if previous is not None and previous != gain:
             if not self._ramp_position or self._ramp_target != gain:
@@ -509,15 +547,21 @@ class AudioPlayer:
         if not corrected:
             scratch[:n] = target
             corrected = n + self._preview(scratch[n : n + self.guard.lookahead])
-        signal = self.eq.process(scratch[:corrected], advance=n)
+        dry = scratch[:corrected]
+        signal = self.eq.process(dry, advance=n)
+        if signal is dry and (self.compare or self.listening.mix or self.listening.adjusted != 1):
+            signal = dry.copy()
+        boosted = self.boost.apply(signal, n, self.boost_db)
+        signal = self.listening.process(
+            signal, dry, n, (*self.enhancements, self.compare), self.master_volume * self._airplay_gain
+        )
         if self.channel == "Left":
             signal[:, 1] = signal[:, 0]
         elif self.channel == "Right":
             signal[:, 0] = signal[:, 1]
-        boosted = self.boost.apply(signal, n, self.boost_db)
         target[:] = signal[:n]
         future = signal[n:]
-        if boosted:
+        if boosted or any(self.enhancements) or self.compare:
             # Constrain boosted audio *before* the listener's volume. A
             # boost must never defeat mute, a phone cap or speaker level.
             self.guard.apply(target, future, intersample=True)

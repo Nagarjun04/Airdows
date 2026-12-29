@@ -86,18 +86,18 @@ def _fit(label: tk.Label, value: str, width: int) -> str:
 class MiniPlayer:
     def __init__(self, panel, row):
         self.app = panel.app
-        self.size = panel.px(152)
+        self.size = panel.px(192)
         self.width = panel.px(334)
-        self.dimensions = (panel.px(380), panel.px(184))
+        self.dimensions = (panel.px(380), panel.px(232))
         self.surface = panel.color(WHITE)
         self.base = album_scene(record_icon(self.size), *self.dimensions, self.surface)
         self.current = self.base
         self.placeholder = ImageTk.PhotoImage(self.base)
         self.cover = panel.place(
-            tk.Label(row, image=self.placeholder, bg=row["bg"], bd=0), 0, 0, 380, 184
+            tk.Label(row, image=self.placeholder, bg=row["bg"], bd=0), 0, 0, 380, 232
         )
-        self.title = panel.label(row, "", 20, 182, 340, 28, 20, bold=True, anchor="center")
-        self.artist = panel.label(row, "", 20, 210, 340, 22, 15, color=MUTED, anchor="center")
+        self.title = panel.label(row, "", 20, 229, 340, 29, 21, bold=True, anchor="center")
+        self.artist = panel.label(row, "", 20, 258, 340, 22, 15, color=MUTED, anchor="center")
         self.icons = {
             (name, enabled): ImageTk.PhotoImage(
                 transport_icon(name, panel.px(44), enabled, panel.color(INK))
@@ -210,13 +210,18 @@ class MiniPlayer:
         p = self.panel
         for widget, x, value in ((self.elapsed, 16, at), (self.end, 310, total)):
             widget.configure(text=stamp(value))
-            p.place(widget, x, 231, 54, 17)
-        p.place(self.line, 72, 232, 236, 16)
+            p.place(widget, x, 281, 54, 17)
+        p.place(self.line, 72, 282, 236, 16)
         enabled = "seek" in available
         self.line.configure(takefocus=enabled, cursor="hand2" if enabled else "")
         self.line.delete("all")
         for end, color in ((236, MINT), (236 * at / total, ACCENT)):
             self.line.create_line(0, p.px(8), p.px(end), p.px(8), fill=p.color(color), width=p.px(4))
+        x = p.px(236 * at / total)
+        if enabled:
+            self.line.create_oval(
+                x - p.px(5), p.px(3), x + p.px(5), p.px(13), fill=p.color(ACCENT), outline=""
+            )
         return True
 
     def seek(self, fraction=None, delta=0):
@@ -258,7 +263,7 @@ class MiniPlayer:
             if not available:
                 button.place_forget()
                 continue
-            self.panel.place(button, 95 + 68 * i, 247 if timeline else 235, 54, 50)
+            self.panel.place(button, 95 + 68 * i, 300 if timeline else 288, 54, 50)
             action = ("play" if paused else "pause") if key == "toggle" else key
             enabled = key in available and not self.busy
             button.configure(
@@ -269,7 +274,7 @@ class MiniPlayer:
             )
         if not available:
             self.note.configure(text="Use the playback controls on your iPhone")
-            self.panel.place(self.note, 20, 255 if timeline else 245, 340, 30)
+            self.panel.place(self.note, 20, 306 if timeline else 294, 340, 30)
             self.note.lift()
         else:
             self.note.place_forget()

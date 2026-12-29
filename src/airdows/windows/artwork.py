@@ -37,7 +37,7 @@ def _fade(image, surface=WHITE):
 def album_scene(cover: Image.Image, width: int, height: int, surface=WHITE) -> Image.Image:
     """Keep the original square thumbnail separate from the UI treatment."""
     small = ImageOps.fit(cover, (96, 48)).filter(ImageFilter.GaussianBlur(12))
-    backdrop = Image.blend(small, Image.new("RGB", small.size, surface), 0.60)
+    backdrop = Image.blend(small, Image.new("RGB", small.size, surface), 0.44)
     scene = _fade(backdrop.resize((width, height), Image.Resampling.BICUBIC), surface)
     unit = height / 184
     side = round(152 * unit)

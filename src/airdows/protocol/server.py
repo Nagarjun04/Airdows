@@ -48,6 +48,10 @@ class AirPlayServer:
         self.rooms = None
         self.on_poll = None
         self.approve = None
+        self.approve_switch = None
+        self.sleep_deadline = 0.0
+        self.sleep_owner = None
+        self.wake = False
         self.blocked = ""
         self._allowed_ip = None
         self._access_task = None
@@ -229,12 +233,55 @@ class AirPlayServer:
                 except Exception:
                     log.exception("Unable to update lock status")
 
+    def set_timer(self, minutes):
+        self.sleep_owner = self._owner if minutes else None
+        self.sleep_deadline = time.monotonic() + minutes * 60 if self.sleep_owner else 0.0
+
+    async def check_timers(self):
+        now = time.monotonic()
+        if self.sleep_owner is not self._owner:
+            self.set_timer(0)
+        expired = self.sleep_deadline and now >= self.sleep_deadline
+        idle = (
+            self._owner
+            and self.config.idle_minutes
+            and now - self._owner.last_packet_at >= 60 * self.config.idle_minutes
+        )
+        if expired or idle:
+            self.set_timer(0)
+            await self.disconnect()
+
+    async def recover(self):
+        """Forget stale sockets, then publish again even on the same IP."""
+        self.wake = False
+        if self._owner and time.monotonic() - self._owner.last_packet_at > 8:
+            await self.disconnect()
+        async with self._network_lock:
+            if self._advertiser:
+                await self._advertiser.stop()
+                self._advertiser = None
+            # Keep the old address until the forced refresh can retire its sockets.
+            if self.rooms:
+                self.rooms.reset()
+        await self._refresh_network(force=True)
+
     async def _monitor_network(self) -> None:
         """Re-register the receiver after a Wi-Fi change or coming out of sleep."""
+        last = time.monotonic()
         while self._running:
-            await asyncio.sleep(5)
+            await asyncio.sleep(2)
             try:
-                await self._refresh_network()
+                await self.check_timers()
+                now = time.monotonic()
+                if self.wake or now - last > 20:
+                    await self.recover()
+                elif now - last >= 5:
+                    await self._refresh_network()
+                else:
+                    if self.on_poll and (self.config.follow_headphones or self.config.follow_default):
+                        self.on_poll()
+                    continue
+                last = time.monotonic()
                 if self.rooms and not self.blocked:
                     await self.rooms.poll(self.address)
                 if self.on_poll:
@@ -337,7 +384,9 @@ class AirPlayServer:
                     "transport" not in req.headers or req.body
                 ):
                     return RtspResponse(461, "Unsupported Transport")
-                if self._owner not in (None, session):
+                previous = self._owner
+                switching = previous not in (None, session)
+                if switching and not (self.config.allow_handoff and self.approve_switch):
                     return RtspResponse(453, "Not Enough Bandwidth")
                 if self.config.require_pin and not session.secure:
                     return RtspResponse(403, "Forbidden")
@@ -360,12 +409,42 @@ class AirPlayServer:
                             self.config.trusted_controllers.append(key)
                             self.config.save()
                     session.approved = True
+                if switching:
+                    # Ask even for trusted controllers. Release the old receiver
+                    # only when a validated new stream is actually ready.
+                    async def replace():
+                        if previous is not self._owner:
+                            return
+                        accepted = False
+                        with contextlib.suppress(TimeoutError):
+                            accepted = await asyncio.wait_for(
+                                self.approve_switch(session.peer_ip, session._client_name), 16
+                            )
+                        if not accepted or self.blocked or not self.config.allow_handoff:
+                            raise PermissionError("Switch declined")
+                        if self.config.lock_receiver and not unlocked():
+                            raise PermissionError("Receiver locked")
+                        if self.config.trusted_only:
+                            ident = await asyncio.to_thread(network_id, session.local_ip)
+                            if not ident or ident not in self.config.trusted_networks:
+                                raise PermissionError("Network changed")
+                        if self._owner is previous:
+                            await self.disconnect()
+
+                    session.before_stream = replace
                 # A connection can outlive an advertisement or timing change.
                 session.ptp = self._ptp if self.ptp_available else None
                 try:
                     return await session.handle(req)
+                except PermissionError:
+                    await session._stop_audio()
+                    return RtspResponse(453, "Not Enough Bandwidth", {"Connection": "close"})
                 finally:
-                    self._owner = session if session.has_audio else None
+                    session.before_stream = None
+                    if session.has_audio:
+                        self._owner = session
+                    elif self._owner is session:
+                        self._owner = None
         if method == "TEARDOWN":
             response = await session.handle(req)
             if not session.has_audio:

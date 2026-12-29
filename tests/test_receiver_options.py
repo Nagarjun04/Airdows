@@ -474,6 +474,55 @@ def _exercise_player(tmp_path):
                     "https://github.com/Nagarjun04/Airdows/releases/latest",
                     "https://buymeacoffee.com/nagarjun4",
                 }
+            tools.page("Studio")
+            tools.set("normalize", True)
+            assert app.engine.player.enhancements[0]
+            tools.set_comparison("Processed")
+            assert app.engine.player.compare == "Processed"
+            tools.set("original", True)
+            assert not app.engine.player.compare and not any(app.engine.player.enhancements)
+            tools.set("original", False)
+            tools.set("normalize", False)
+            tools.page("Windows")
+            tools.material("Solid")
+            assert cfg.backdrop == "Solid"
+            tools.page("Access")
+            tools.win.update_idletasks()
+            handoff = next(
+                b
+                for b in tools.body.winfo_children()
+                if isinstance(b, tk.Checkbutton) and b["text"] == "Allow requests to switch senders"
+            )
+            assert (
+                handoff.winfo_containing(
+                    handoff.winfo_rootx() + handoff.winfo_width() // 2,
+                    handoff.winfo_rooty() + handoff.winfo_height() // 2,
+                )
+                is handoff
+            )
+            handoff.invoke()
+            assert cfg.allow_handoff
+            tools.page("Updates")
+            tools.set_download("auto_download", True)
+            assert cfg.auto_download and cfg.auto_updates
+            tools.set("auto_updates", False)
+            assert not cfg.auto_download
+            tools.page("Player")
+            tools.widget("desktop_widget", True)
+            app.engine.status.track_title = "Example"
+            cfg.private_listening = True
+            panel.widget.refresh()
+            assert "Example" not in panel.widget.title["text"]
+            panel.widget.close()
+            assert not cfg.desktop_widget and panel.widget is None
+            cfg.private_listening = False
+            panel.level.step(-15)
+            assert cfg.master_volume == 0.85
+            app.desktop_action("mute")
+            assert app.engine.player.muted
+            panel.level.toggle()
+            panel.level.step(15)
+            assert cfg.master_volume == 1
             tools.page("Sound")
             tools.gains[0].set(5)
             tools.adjust(None)

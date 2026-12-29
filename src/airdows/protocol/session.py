@@ -226,6 +226,7 @@ class AirPlayControlSession:
         self._active_stream_cfg: AudioStreamConfig | None = None
         self._stream_id: int | None = None
         self.last_packet_at = 0.0
+        self.before_stream = None
         self.approved = False
         self._progress = (0.0, 0.0, 0.0)
         self._playing = True
@@ -864,6 +865,9 @@ class AirPlayControlSession:
 
     async def _begin_audio(self, server, cfg: AudioStreamConfig, stream_id: int) -> None:
         self._audio_servers.append(server)
+        if self.before_stream:
+            await self.before_stream()
+        self.last_packet_at = time.monotonic()
         self._active_stream_cfg = cfg
         self._stream_id = stream_id
         self._set_playing(True)

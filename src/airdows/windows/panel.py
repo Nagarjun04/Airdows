@@ -15,7 +15,7 @@ from ..audio.effects import preset_name
 from ..audio.quality import AudioQuality
 from ..config import QualityMode
 from ..protocol import AudioCodec
-from .artwork import ACCENT, AMBER, INK, MUTED, PAPER, RULE, WHITE, speaker_scene
+from .artwork import ACCENT, AMBER, INK, MINT, MUTED, PAPER, RULE, WHITE, speaker_scene
 from .autostart import is_autostart_enabled
 from .controls import PANEL_HEIGHT, Controls, dark_mode
 from .miniplayer import MiniPlayer, _fit
@@ -50,7 +50,11 @@ class ReceiverPanel(Controls):
         self.floating = None
         root.title("Airdows")
         root.configure(bg=self.color(PAPER))
-        root.resizable(False, False)
+        root.resizable(True, True)
+        self.image = image
+        self.widget = None
+        self._resize_id = None
+        root.minsize(self.px(346), self.px(577))
         root.protocol("WM_DELETE_WINDOW", self.hide)
         root.bind("<Escape>", self.escape)
         root.bind("<Control-e>", lambda _: self.advanced())
@@ -63,7 +67,6 @@ class ReceiverPanel(Controls):
         self.volume_link = tk.BooleanVar(root, value=app.config.link_windows_volume)
         self.details = self.quality_state = self.public = None
         self.home = tk.Frame(root, bg=self.color(PAPER))
-        self.settings = tk.Frame(root, bg=self.color(PAPER))
         self.build_home(image)
         self.build_settings()
         self.page(False)
@@ -72,41 +75,91 @@ class ReceiverPanel(Controls):
         x = max(0, (root.winfo_screenwidth() - w) // 2)
         y = max(0, (root.winfo_screenheight() - h) // 2 - self.px(28))
         root.geometry(f"{w}x{h}+{x}+{y}")
+        root.bind("<Configure>", self.resize)
+        from .desktop import backdrop
+
+        backdrop(root, self.dark, self.app.config.backdrop)
 
     def advanced(self, tab="Sound"):
-        from .preferences import Preferences
-
-        if not self.tools or not self.tools.win.winfo_exists():
-            self.tools = Preferences(self)
+        self.in_settings = True
         self.tools.page(tab)
         self.tools.win.deiconify()
         self.tools.win.lift()
         self.tools.win.focus_set()
 
-    def compact(self):
+    def show_widget(self):
         from .preferences import Floating
 
-        self.hide()
-        self.floating = Floating(self)
+        if self.widget:
+            self.widget.win.destroy()
+            self.widget = None
+        if self.app.config.desktop_widget:
+            self.widget = Floating(self, widget=True)
+
+    def compact(self, flyout=False):
+        from .preferences import Floating
+
+        if not flyout:
+            self.hide()
+        elif self.floating:
+            self.floating.win.destroy()
+        self.floating = Floating(self, flyout=flyout)
+
+    def resize(self, event):
+        if event.widget is not self.root or not self.root.winfo_viewable():
+            return
+        if getattr(self, "_resize_id", None):
+            self.root.after_cancel(self._resize_id)
+        self._resize_id = self.root.after(200, self.redraw)
+
+    def redraw(self):
+        self._resize_id = None
+        if not self.root.winfo_viewable() or self.in_settings:
+            return
+        scale = min(
+            self.root.winfo_width() / 420,
+            self.root.winfo_height() / PANEL_HEIGHT,
+            self.root.winfo_screenwidth() / 690,
+            (self.root.winfo_screenheight() - 90) / 504,
+        )
+        if scale > 0.5 and abs(scale - self.scale) > 0.006:
+            self.scale = scale
+            self.appearance(self.image)
 
     def appearance(self, image):
-        was_settings = self.in_settings
+        from .desktop import backdrop
+
+        was_settings = self.tools.tab if self.in_settings else ""
         self.dark = dark_mode(self.app.config.theme)
-        self.hide()
+        self.image = image
+        self.tools.win.destroy()
         self.home.destroy()
-        self.settings.destroy()
         self.images.clear()
         self.app_icon = ImageTk.PhotoImage(image)
         self.root.iconphoto(True, self.app_icon)
         self.root.configure(bg=self.color(PAPER))
         self.home = tk.Frame(self.root, bg=self.color(PAPER))
-        self.settings = tk.Frame(self.root, bg=self.color(PAPER))
+        self.width = self.px(340)
         self.idle = self.network_ip = self.quality_state = self.sync_state = None
         self.build_home(image)
         self.build_settings()
-        self.page(was_settings)
+        self.page(False)
         self.refresh()
-        self.show()
+        self.network_status(self.public)
+        backdrop(self.root, self.dark, self.app.config.backdrop)
+        if was_settings:
+            self.advanced(was_settings)
+        if self.widget:
+            self.show_widget()
+        if self.floating:
+            from .preferences import Floating
+
+            old = self.floating
+            position = old.win.geometry().split("+", 1)
+            old.win.destroy()
+            self.floating = Floating(self, flyout=old.flyout)
+            if len(position) == 2:
+                self.floating.win.geometry("+" + position[1])
 
     def eq_shortcut(self, parent, y):
         card = self.card(parent, y, 46)
@@ -125,10 +178,15 @@ class ReceiverPanel(Controls):
     def refresh_eq(self):
         cfg = self.app.config
         name = "Bypassed" if cfg.eq_bypass else preset_name(cfg.eq_db)
-        if cfg.boost_db:
+        if cfg.original:
+            name = "Original"
+        elif cfg.boost_db:
             name = f"Boost +{cfg.boost_db} dB"
-        for value in (self.eq_value, self.settings_eq_value):
-            value.configure(text=name + "   ›")
+        elif cfg.parametric and not cfg.eq_bypass:
+            name = "Parametric"
+        elif cfg.normalize or cfg.crossfeed or cfg.dynamic_bass:
+            name = "Studio"
+        self.eq_value.configure(text=name + "   ›")
 
     def build_home(self, image):
         home = self.home
@@ -165,17 +223,17 @@ class ReceiverPanel(Controls):
             color=INK,
         )
 
-        self.identity = self.card(home, 64, 304)
+        self.identity = self.card(home, 64, 358)
         self.scene = ImageTk.PhotoImage(speaker_scene(self.px(380), self.px(192), self.color(WHITE)))
         self.place(tk.Label(self.identity, image=self.scene, bg=self.color(PAPER), bd=0), 0, 0, 380, 192)
-        self.speaker = self.label(self.identity, "", 16, 193, 348, 39, 27, bold=True, anchor="center")
+        self.speaker = self.label(self.identity, "", 16, 211, 348, 41, 28, bold=True, anchor="center")
         self.instructions = self.label(
-            self.identity, "", 16, 238, 348, 46, 15, color=MUTED, anchor="center"
+            self.identity, "", 16, 268, 348, 57, 15, color=MUTED, anchor="center"
         )
-        self.playing = self.card(home, 64, 304)
+        self.playing = self.card(home, 64, 358)
         self.mini = MiniPlayer(self, self.playing)
 
-        group = self.card(home, 380, 134, lines=(44,))
+        group = self.card(home, 434, 134, lines=(44,))
         self.icon(group, "output", 16, 12, color=ACCENT)
         self.label(group, "Output", 47, 5, 68, 34, 14, bold=True)
         self.output = self.button(
@@ -194,29 +252,38 @@ class ReceiverPanel(Controls):
             self.options, "", self.adjust_delay, 224, 50, 128, 31, anchor="e", color=MUTED
         )
         self.quality = self.place(tk.Frame(group, bg=self.color(WHITE)), 12, 45, 356, 84)
-        self.icon(self.quality, "mode", 4, 10, color=ACCENT)
-        self.heading = self.label(self.quality, "", 35, 6, 166, 26, 14, bold=True)
-        self.volume_text = self.label(self.quality, "", 201, 6, 115, 26, 13, color=MUTED, anchor="e")
-        self.button(self.quality, "Audio details", self.audio_details, 321, 2, 34, 34, glyph="info")
-        self.metrics = []
-        for n, heading in enumerate(("Input", "Output")):
-            y = 34 + n * 21
-            key = self.label(self.quality, heading, 6, y, 55, 21, 13, color=MUTED)
-            value = self.label(self.quality, "", 64, y, 288, 21, 13)
-            self.metrics.append((key, value))
-        self.eq_button, self.eq_value = self.eq_shortcut(home, 525)
+        from .level import Level
+
+        self.heading = self.button(
+            self.quality,
+            "Stream details",
+            lambda: self.advanced("Signal"),
+            3,
+            3,
+            242,
+            32,
+            anchor="w",
+            size=13,
+            bold=True,
+            pill=MINT,
+        )
+        self.volume_text = self.label(
+            self.quality, "App only", 246, 6, 104, 26, 12, color=MUTED, anchor="e"
+        )
+        self.level = Level(self, self.quality, 0, 42, 350)
+        self.eq_button, self.eq_value = self.eq_shortcut(home, 578)
         self.network = self.button(
-            home, "", lambda: self.page(True), 20, 582, 230, 27, anchor="w", bg=PAPER, bold=True
+            home, "", lambda: self.page(True), 20, 634, 230, 27, anchor="w", bg=PAPER, bold=True
         )
         self.network_note = self.label(
-            home, "Checking connection…", 22, 609, 230, 20, 13, bg=PAPER, color=MUTED
+            home, "Checking connection…", 22, 661, 230, 20, 13, bg=PAPER, color=MUTED
         )
         self.button(
             home,
             "Hide to tray",
             self.hide,
             256,
-            582,
+            634,
             146,
             50,
             pill=ACCENT,
@@ -227,14 +294,14 @@ class ReceiverPanel(Controls):
         )
 
     def build_settings(self):
-        page = self.settings
+        from .preferences import Preferences
+
+        self.tools = Preferences(self)
+        self.settings = page = tk.Frame(self.tools.win, bg=self.color(WHITE))
         self.back = self.button(
-            page, "Back", lambda: self.page(False), 18, 11, 42, 42, glyph="back", pill=WHITE, bg=PAPER
+            page, "Done", lambda: self.page(False), 373, 18, 101, 36, pill=PAPER, bold=True
         )
-        self.label(page, "Settings", 90, 14, 240, 36, 19, bold=True, bg=PAPER, anchor="center")
-        self.button(page, "Quit", self.app.quit, 344, 15, 56, 34, color="#bc303c", bg=PAPER, bold=True)
-        self.settings_eq_button, self.settings_eq_value = self.eq_shortcut(page, 64)
-        audio = self.card(page, 120, 178, lines=(44, 88, 132))
+        self.label(page, "General", 24, 20, 189, 32, 23, bold=True)
         self.values = {}
         for i, (key, label, command) in enumerate(
             (
@@ -244,58 +311,82 @@ class ReceiverPanel(Controls):
                 ("delay", "Sync offset", self.adjust_delay),
             )
         ):
-            self.label(audio, label, 16, 6 + i * 44, 116, 32, bold=True)
-            self.values[key] = self.button(audio, "", command, 134, 6 + i * 44, 230, 32, anchor="e")
-        options = self.card(page, 310, 118, lines=(64,))
-        self.label(options, "Sync iPhone volume", 16, 9, 287, 24, 15, bold=True)
+            y = 62 + i * 42
+            self.label(page, label, 24, y, 143, 32, 14, bold=True)
+            self.values[key] = self.button(page, "", command, 176, y, 296, 32, anchor="e", color=ACCENT)
+        self.label(page, "Sync iPhone volume", 24, 233, 330, 25, 14, bold=True)
         self.label(
-            options, "Changes volume for all apps on this output.", 16, 32, 290, 21, 13, color=MUTED
+            page,
+            "Changes the Windows level for all apps in shared mode.",
+            24,
+            255,
+            389,
+            20,
+            12,
+            color=MUTED,
         )
         self.volume_switch = self.switch(
-            options,
+            page,
             "Sync iPhone with Windows volume",
             self.volume_link,
             lambda: self.app.set_volume_link(self.volume_link.get()),
-            15,
+            237,
         )
-        self.label(options, "Start with Windows in the tray", 16, 75, 288, 31, 15, bold=True)
+        self.place(self.volume_switch, 421, 236, 52, 34)
+        self.label(page, "Start with Windows in the tray", 24, 283, 366, 34, 14, bold=True)
         self.start_switch = self.switch(
-            options,
-            "Start with Windows in the tray",
+            page,
+            "Start in tray",
             self.autostart,
             lambda: self.app.set_autostart(self.autostart.get()),
-            74,
+            283,
         )
-        network = self.card(page, 440, 146, lines=(99,))
-        self.icon(network, "wifi", 16, 13, color=ACCENT)
-        self.network_title = self.label(network, "Network", 46, 7, 316, 30, 15, bold=True)
-        self.note = self.label(network, "Checking network settings…", 16, 37, 348, 52, 14, color=MUTED)
-        self.note.configure(wraplength=self.px(346))
+        self.place(self.start_switch, 421, 283, 52, 34)
+        self.network_title = self.label(page, "Network", 24, 329, 340, 28, 15, bold=True)
+        self.note = self.label(page, "Checking network settings…", 24, 356, 452, 45, 13, color=MUTED)
+        self.note.configure(wraplength=self.px(440))
         self.action = self.button(
-            network, "Network settings", self.network_action, 14, 107, 216, 30, anchor="w"
+            page, "Network settings", self.network_action, 22, 402, 206, 34, anchor="w"
         )
         self.action.configure(state="disabled")
-        self.button(network, "Refresh", self.refresh_network, 260, 107, 104, 30, anchor="e")
-        self.test_address = self.label(
-            page, "", 22, 593, 378, 21, 13, bg=PAPER, color=MUTED, anchor="center"
+        self.button(page, "Refresh", self.refresh_network, 255, 402, 106, 34)
+        self.button(page, "Quit", self.app.quit, 382, 402, 90, 34, color="#bc303c")
+        self.test_address = self.label(page, "", 24, 449, 443, 32, 13, color=MUTED)
+        self.signal = tk.Frame(self.tools.win, bg=self.color(WHITE))
+        self.label(self.signal, "Signal path", 24, 20, 220, 34, 23, bold=True)
+        self.metrics = []
+        for n, heading in enumerate(("AirPlay input", "Windows output")):
+            y = 78 + n * 104
+            key = self.label(self.signal, heading, 24, y, 450, 25, 13, color=MUTED)
+            value = self.label(self.signal, "", 24, y + 27, 450, 35, 16, bold=True)
+            self.metrics.append((key, value))
+        self.processing = self.label(self.signal, "", 24, 278, 452, 88, 14, color=INK)
+        self.processing.configure(wraplength=self.px(444))
+        self.button(
+            self.signal, "Sound settings", self.advanced, 21, 401, 211, 40, pill=PAPER, bold=True
         )
-        self.button(page, "Audio details", self.audio_details, 51, 613, 139, 28, bg=PAPER)
-        self.button(page, "About  ›", lambda: self.advanced("About"), 221, 613, 139, 28, bg=PAPER)
+        self.button(
+            self.signal, "Audio details", self.audio_details, 251, 401, 222, 40, pill=PAPER, bold=True
+        )
 
     def page(self, settings):
         self.in_settings = settings
-        (self.home if settings else self.settings).place_forget()
-        self.place(self.settings if settings else self.home, 0, 0, 420, PANEL_HEIGHT)
-        if self.root.winfo_viewable():
-            (self.back if settings else self.settings_button).focus_set()
         if settings:
+            self.advanced("General")
             self.app.check_network()
+        elif self.tools:
+            self.tools.win.withdraw()
+        self.center()
+
+    def center(self):
+        self.home.place(
+            relx=0.5, rely=0.5, anchor="center", width=self.px(420), height=self.px(PANEL_HEIGHT)
+        )
 
     def hide(self):
-        for child in (self.tools, self.floating):
-            if child and child.win.winfo_exists():
-                child.win.destroy()
-        self.tools = self.floating = None
+        if self.floating and self.floating.win.winfo_exists():
+            self.floating.win.destroy()
+        self.floating = None
         if self.details and self.details.winfo_exists():
             self.details.destroy()
         self.root.withdraw()
@@ -374,12 +465,19 @@ class ReceiverPanel(Controls):
             # Unmap inactive controls so Tab only visits visible buttons.
             (self.playing if idle else self.identity).place_forget()
             (self.quality if idle else self.options).place_forget()
-            self.place(self.identity if idle else self.playing, 20, 64, 380, 304)
+            self.place(self.identity if idle else self.playing, 20, 64, 380, 358)
             self.place(self.options if idle else self.quality, 12, 45, 356, 84)
         self.refresh_eq()
         self.mini.refresh(st)
+        self.level.refresh()
+        self.network_status(self.public)
         self.mode.configure(text=f"{cfg.quality_mode}   ▾")
-        device = self.app.engine.player.device_name or cfg.output_device or "Windows default"
+        device = (
+            self.app.engine.player.endpoint_name
+            or self.app.engine.player.device_name
+            or cfg.output_device
+            or "Windows default"
+        )
         self.output.configure(text=_fit(self.output, device, self.px(216)) + "   ▾")
         for key, value, mark in (
             ("name", cfg.speaker_name, "›"),
@@ -403,12 +501,14 @@ class ReceiverPanel(Controls):
             self.volume_text.configure(text="")
             return
         title, source, output = quality_lines(quality, state == PlaybackState.PAUSED)
-        self.heading.configure(
-            text=title, fg=self.color(ACCENT if title.startswith("Lossless") else INK)
-        )
+        label = title
+        if quality:
+            label = title.split("  ")[0] + "  ·  " + source.split(" · ")[0]
+            if quality.input_kbps:
+                label += f"  ·  {quality.input_kbps:,} kbps"
+        self.heading.configure(text=_fit(self.heading, label, self.px(207)) + "  ›", anchor="center")
         for (key, value), content in zip(self.metrics, (source, output), strict=True):
-            key.configure(fg=self.color(MUTED if content else WHITE))
-            value.configure(text=_fit(value, content, self.px(285)))
+            value.configure(text=_fit(value, content or "Waiting for audio", self.px(440)))
 
     def text(self, parent, value, size, bold=False, color=INK):
         return tk.Label(
@@ -615,12 +715,32 @@ class ReceiverPanel(Controls):
             else "Connection settings"
         )
         self.network_note.configure(text=tip)
+        if self.app.engine.status.state != PlaybackState.IDLE:
+            sender = self.app.engine.status.client_name or "AirPlay"
+            self.network.configure(
+                text=_fit(self.network, sender, self.px(193)) + "   ›",
+                fg=self.color(INK),
+                command=lambda: self.advanced("Live"),
+            )
+            self.network_note.configure(text=self.health())
+        else:
+            self.network.configure(command=lambda: self.page(True))
         self.network_title.configure(text=name + "  ·  " + pin)
         self.note.configure(text=msg, fg=self.color(AMBER if public else MUTED))
         self.action.configure(
             text="Allow on private Wi-Fi" if public is False and not offline else "Network settings",
             state="normal",
         )
+
+    def health(self):
+        server = self.app.engine.server
+        owner = server.active_session
+        gaps = getattr(owner, "udp_gaps", None)
+        drops = self.app.engine.player.underruns
+        name = "Hotspot" if server.on_hotspot else "AirPlay"
+        if drops or gaps:
+            return f"{drops} underruns  ·  {gaps or 0} gaps"
+        return f"{name}  ·  No gaps detected" if gaps is not None else f"{name}  ·  Buffered"
 
     def network_action(self):
         if self.public is not False or self.app.engine.server.address == "127.0.0.1":
@@ -651,7 +771,7 @@ class ReceiverPanel(Controls):
         self.popup(menu, "output", self.output)
 
     def popup(self, menu, key, default):
-        anchor = self.values[key] if self.in_settings else default
+        anchor = self.values[key] if self.in_settings and self.tools.tab == "General" else default
         if previous := getattr(self, "menu", None):
             previous.destroy()
         self.menu = menu
