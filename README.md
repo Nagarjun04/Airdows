@@ -30,6 +30,8 @@ Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-cl
 
 ### Tuning the sound
 
+<img src="docs/preview/equalizer.png" width="600" alt="Sound settings with the Laptop curve, preamp and EQ bypass controls">
+
 Start at a comfortable volume. Choose **Laptop** for more emphasis around 125–250 Hz and clearer vocals, or try **Bass Boost** with headphones or larger speakers. **Bypass EQ** lets you compare the original sound without losing your curve. **Flat** resets all bands and preamp gain to zero. Double-click a band to reset it or use the up and down arrow keys for 1 dB adjustments.
 
 EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
@@ -64,7 +66,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.8.0/airdows-0.8.0-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.8.1/airdows-0.8.1-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -160,7 +162,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.8.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.8.1.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
