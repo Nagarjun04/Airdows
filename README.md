@@ -54,7 +54,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.7.0/airdows-0.7.0-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.8.0/airdows-0.8.0-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -150,7 +150,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.7.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.8.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
