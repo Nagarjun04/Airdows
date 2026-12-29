@@ -17,11 +17,19 @@ class AudioQuality:
     bit_depth: int | None
     input_kbps: int | None
     output_rate: int
+    output_format: str = "float32"
+
+    @property
+    def output_label(self) -> str:
+        return {"float32": "32-bit float PCM", "int32": "32-bit PCM", "int24": "24-bit PCM"}[
+            self.output_format
+        ]
 
     @property
     def output_kbps(self) -> int:
-        # The app writes stereo float32 PCM. The DAC format is up to Windows.
-        return round(self.output_rate * 2 * 32 / 1000)
+        # Report the actual stream handed to the driver, not the internal mix.
+        bits = 24 if self.output_format == "int24" else 32
+        return round(self.output_rate * 2 * bits / 1000)
 
 
 class PayloadMeter:

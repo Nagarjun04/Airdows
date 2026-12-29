@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import struct
+from dataclasses import replace
 
 import av
 import numpy as np
 
-from ..protocol.session import AudioCodec, AudioStreamConfig
+from ..protocol.session import STREAM_TYPE_BUFFERED, AudioCodec, AudioStreamConfig
 from .quality import PayloadMeter
 
 log = logging.getLogger("airdows.audio.decoder")
@@ -93,6 +94,8 @@ class AudioDecoder:
         self.meter = PayloadMeter(cfg, target_sample_rate)
         self._input_frames = self._output_frames = 0
         self._codec_ctx: av.CodecContext | None = None
+        self._long_alac: av.CodecContext | None = None
+        self._prefer_long = False
         self._resampler: av.AudioResampler | None = None
         self._init_decoder()
 
@@ -105,7 +108,12 @@ class AudioDecoder:
                     format="flt",
                     layout="stereo",
                     rate=self.target_sample_rate,
-                    options={"filter_size": "192", "cutoff": "0.96", "kaiser_beta": "14"},
+                    options={
+                        "filter_size": "384",
+                        "cutoff": "0.97",
+                        "kaiser_beta": "16",
+                        "internal_sample_fmt": "dblp",
+                    },
                     threads=1,
                 )
             except TypeError:
@@ -142,6 +150,55 @@ class AudioDecoder:
         self._codec_ctx = ctx
         self._resampler = self._make_resampler()
 
+    def _decode_packet(self, payload: bytes) -> list[av.AudioFrame]:
+        """Allow buffered ALAC to use full blocks after an in-band switch.
+
+        SETUP often describes the *previous* AAC track. Short ALAC frames
+        carry a count, while a full frame uses the codec's configured length.
+        Keep the negotiated length for implicit AirPlay frames and retry a
+        failed implicit frame at ALAC's normal 4096 only on buffered streams.
+        """
+        assert self._codec_ctx is not None
+        packet = av.Packet(payload)
+        cfg = self.cfg
+        if (
+            cfg.codec != AudioCodec.ALAC
+            or cfg.stream_type != STREAM_TYPE_BUFFERED
+            or cfg.samples_per_frame >= 4096
+            or cfg.fmtp
+            or len(payload) < 7
+        ):
+            return self._codec_ctx.decode(packet)
+
+        explicit = bool(payload[2] & 0x10)
+        if explicit:
+            count = (int.from_bytes(payload[2:7], "big") >> 1) & 0xFFFFFFFF
+            if count <= cfg.samples_per_frame:
+                return self._codec_ctx.decode(packet)
+            if count > 4096:
+                return []
+        elif not self._prefer_long:
+            try:
+                return self._codec_ctx.decode(packet)
+            except av.FFmpegError:
+                pass
+
+        if self._long_alac is None:
+            ctx = av.CodecContext.create("alac", "r")
+            ctx.extradata = build_alac_extradata(replace(cfg, samples_per_frame=4096))
+            ctx.open()
+            self._long_alac = ctx
+        try:
+            frames = self._long_alac.decode(packet)
+        except av.FFmpegError:
+            if explicit or not self._prefer_long:
+                raise
+            self._prefer_long = False
+            return self._codec_ctx.decode(packet)
+        if frames and not explicit:
+            self._prefer_long = True
+        return frames
+
     @property
     def pending_samples(self) -> int:
         """Source frames retained by the resampler, in the sender's RTP timebase."""
@@ -165,7 +222,7 @@ class AudioDecoder:
         assert self._codec_ctx is not None
         assert self._resampler is not None
         try:
-            frames = self._codec_ctx.decode(av.Packet(payload))
+            frames = self._decode_packet(payload)
         except av.FFmpegError as exc:
             log.debug("Codec decode skipped frame (%s): %s", self.cfg.codec.name, exc)
             return np.empty((0, 2), dtype=np.float32)

@@ -140,11 +140,13 @@ def _format_defaults(audio_format: int) -> tuple[int, int, int]:
 def buffered_format(cfg: AudioStreamConfig, ssrc: int) -> AudioStreamConfig:
     """A buffered sender can change formats without another SETUP.
 
-    For the four advertised stereo formats the high byte of SSRC is the
+    For the six advertised stereo formats the high byte of SSRC is the
     audioFormat bit index. Leave ordinary RTP identifiers alone.
     """
     if cfg.stream_type != STREAM_TYPE_BUFFERED or ssrc not in (
         0x12000000,
+        0x13000000,
+        0x14000000,
         0x15000000,
         0x16000000,
         0x17000000,

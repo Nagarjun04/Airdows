@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from airdows.audio.decoder import AudioDecoder
-from airdows.audio.player import AudioPlayer, _correct_drift
+from airdows.audio.player import AudioPlayer
 from airdows.audio.quality import PayloadMeter
 from airdows.protocol.rtp import AudioJitterBuffer, AudioPacket
 from airdows.protocol.session import AudioCodec, AudioStreamConfig
@@ -14,12 +14,26 @@ from airdows.windows.panel import quality_lines
 @pytest.mark.parametrize("slew", [-1, 1])
 def test_drift_correction_preserves_high_frequencies(slew):
     # Quadrature channels reveal phase-dependent gain loss at every sample.
-    phase = np.arange(512 - slew) * (2 * np.pi * 19000 / 44100)
+    player = AudioPlayer()
+    frequency = 2 * np.pi * 19000 / 44100
+    phase = np.arange(88200) * frequency
     source = np.column_stack([np.sin(phase), np.cos(phase)]).astype(np.float32)
-    output = np.empty((512, 2), dtype=np.float32)
-    _correct_drift(source, output)
-    assert np.array_equal(output[[0, -1]], source[[0, -1]])
+    player.enqueue(source)
+    player._timing_error = lambda *_: 0
+    first = np.empty((512, 2), np.float32)
+    player._audio_callback(first, 512, None, None)
+    np.testing.assert_array_equal(first, source[:512])
+    player._timing_error = lambda *_: slew * 175
+    output = np.empty((120 * 512, 2), dtype=np.float32)
+    for block in np.split(output, 120):
+        player._audio_callback(block, 512, None, None)
     assert np.max(abs(np.linalg.norm(output, axis=1) - 1)) < 0.0001
+    # Verify the actual phase increment across *every* callback boundary.
+    angle = np.unwrap(np.arctan2(output[:, 0], output[:, 1]).astype(float))
+    rate_error = np.diff(angle) / frequency - 1
+    assert np.max(abs(rate_error)) < 0.0011
+    assert np.max(abs(np.diff(rate_error))) < 0.000025
+    assert slew * rate_error[-1] < -0.0005
 
 
 def test_payload_meter_uses_media_duration_and_ignores_bad_packets():

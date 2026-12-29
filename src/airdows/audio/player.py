@@ -8,38 +8,20 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import sounddevice as sd
 
+from ..protocol.session import AudioCodec
 from ..protocol.timing import PlaybackClock, PtpClockService
+from .drift import BLOCK_SIZE as _BLOCK_SIZE
+from .drift import ClockSlew
 from .effects import Equalizer, PeakGuard, design_filter
+from .native import IntegerOutput
 from .quality import AudioQuality
 
 log = logging.getLogger("airdows.audio.player")
-_BLOCK_SIZE = 512
-
-
-def _drift_filter(slew: int) -> np.ndarray:
-    """Phase in one sample of clock correction without dulling high frequencies."""
-    taps = 64
-    pad = (taps - 1 + slew) // 2
-    phases = np.linspace(pad, pad - slew, _BLOCK_SIZE - 2 * pad)
-    weights = np.sinc(np.arange(taps) - phases[:, None]) * np.kaiser(taps, 9)
-    return (weights / weights.sum(axis=1, keepdims=True)).astype(np.float32)
-
-
-_FILTERS = {slew: _drift_filter(slew) for slew in (-1, 1)}
-
-
-def _correct_drift(source: np.ndarray, target: np.ndarray) -> None:
-    weights = _FILTERS[len(target) - len(source)]
-    pad = (len(target) - len(weights)) // 2
-    target[:pad] = source[:pad]
-    target[-pad:] = source[-pad:]
-    windows = np.lib.stride_tricks.sliding_window_view(source, weights.shape[1], axis=0)
-    np.einsum("nct,nt->nc", windows, weights, out=target[pad:-pad])
 
 
 @dataclass(frozen=True)
@@ -172,7 +154,8 @@ class AudioPlayer:
 
         self._lock = threading.Lock()
         self._queue: deque[_Block] = deque()
-        self._drift_buffer = np.empty((_BLOCK_SIZE + 1, 2), dtype=np.float32)
+        self._slew = ClockSlew()
+        self._outlier = 0
         self._queued_frames = 0
         self._nudge = 0
         self._first_audio_ns = 0
@@ -180,7 +163,8 @@ class AudioPlayer:
         self._output_latency = 0.0
         self.sync_active = False
         self.playing_quality: AudioQuality | None = None
-        self._stream: sd.OutputStream | None = None
+        self._stream: sd.OutputStream | sd.RawOutputStream | None = None
+        self._output_format = "float32"
         self._sample_rate = 44100
         self._airplay_gain = 1.0
         self._applied_gain: float | None = None
@@ -312,20 +296,38 @@ class AudioPlayer:
         if self.exclusive and device_idx is not None:
             api = sd.query_devices(device_idx)["hostapi"]
             if "wasapi" in sd.query_hostapis(api)["name"].lower():
-                attempts.extend((r, True) for r in dict.fromkeys((preferred_rate, default_rate)))
-        attempts.extend((r, False) for r in dict.fromkeys((default_rate, preferred_rate, 48000, 44100)))
-        for candidate_rate, exclusive in attempts:
+                # Avoid implicit backend conversion when the device supports
+                # a precise native format. Older sounddevice builds and other
+                # exclusive endpoints still get the original negotiated path.
+                try:
+                    native = sd.WasapiSettings(exclusive=True, explicit_sample_format=True)
+                except TypeError:
+                    native = None
+                for rate in dict.fromkeys((preferred_rate, default_rate)):
+                    if native is not None:
+                        attempts.extend((rate, dtype, native) for dtype in ("float32", "int32", "int24"))
+                    attempts.append((rate, "float32", sd.WasapiSettings(exclusive=True)))
+        attempts.extend(
+            (r, "float32", None) for r in dict.fromkeys((default_rate, preferred_rate, 48000, 44100))
+        )
+        for candidate_rate, dtype, settings in attempts:
             stream = None
             try:
-                stream = sd.OutputStream(
+                callback = self._audio_callback
+                if dtype != "float32":
+                    callback = IntegerOutput(callback, 24 if dtype == "int24" else 32)
+                open_stream = sd.RawOutputStream if dtype == "int24" else sd.OutputStream
+                stream = open_stream(
                     samplerate=candidate_rate,
                     device=device_idx,
                     channels=2,
-                    dtype="float32",
+                    dtype=dtype,
                     blocksize=_BLOCK_SIZE,
-                    latency="low",
-                    callback=self._audio_callback,
-                    **({"extra_settings": sd.WasapiSettings(exclusive=True)} if exclusive else {}),
+                    # A few driver periods of headroom let Windows absorb
+                    # scheduler stalls. The sync clock uses measured DAC time.
+                    latency="low" if self.mode == "Low latency" else 0.030,
+                    callback=callback,
+                    **({"extra_settings": settings} if settings is not None else {}),
                 )
                 stream.start()
                 self._stream = stream
@@ -334,15 +336,18 @@ class AudioPlayer:
                 self._sample_rate = round(stream.samplerate)
                 self._fade = self._gain_ramp(self._sample_rate)
                 self._reset_output()
-                self.exclusive_active = exclusive
+                self.exclusive_active = settings is not None
+                self._output_format = dtype
                 self.dac_ms = 1000 * self._output_latency
                 self._started = True
                 self._prebuffering = True
                 log.info(
-                    "Audio output started: device=%s index=%s rate=%dHz",
+                    "Audio output started: device=%s index=%s rate=%dHz format=%s exclusive=%s",
                     self.device_name or "System Default",
                     device_idx,
                     self._sample_rate,
+                    dtype,
+                    self.exclusive_active,
                 )
                 return self._sample_rate
             except (sd.PortAudioError, OSError, ValueError, RuntimeError) as exc:
@@ -383,6 +388,8 @@ class AudioPlayer:
         with self._lock:
             if not self._queue:
                 self._first_audio_ns = time.monotonic_ns()
+            if quality is not None and quality.output_format != self._output_format:
+                quality = replace(quality, output_format=self._output_format)
             self._queue.append(_Block(pcm, timestamp, clock, quality))
             self._queued_frames += len(pcm)
             # Prevent runaway latency buildup on clock drift.
@@ -398,6 +405,8 @@ class AudioPlayer:
             self.peer_ms = self.timeline = self.peer_timeline = 0
             self.eq.reset()
             self.guard.reset()
+            self._slew.reset()
+            self._outlier = 0
             self._recover = False
             self.playing_quality = None
             self._nudge = 0
@@ -412,6 +421,7 @@ class AudioPlayer:
         """Close the WASAPI stream and clear buffers."""
         self.flush()
         self.exclusive_active = False
+        self._output_format = "float32"
         self.dac_ms = 0.0
         self._started = False
         self._paused = False
@@ -483,7 +493,7 @@ class AudioPlayer:
                 break
         return pos
 
-    def _render(self, target):
+    def _render(self, target, corrected=0):
         n = len(target)
         if not n:
             return
@@ -492,9 +502,10 @@ class AudioPlayer:
         scratch = self._scratch
         if n > _BLOCK_SIZE:
             scratch = np.empty((n + self.guard.lookahead, 2), np.float32)
-        scratch[:n] = target
-        ahead = self._preview(scratch[n : n + self.guard.lookahead])
-        signal = self.eq.process(scratch[: n + ahead], advance=n)
+        if not corrected:
+            scratch[:n] = target
+            corrected = n + self._preview(scratch[n : n + self.guard.lookahead])
+        signal = self.eq.process(scratch[:corrected], advance=n)
         if self.channel == "Left":
             signal[:, 1] = signal[:, 0]
         elif self.channel == "Right":
@@ -503,7 +514,15 @@ class AudioPlayer:
         self._apply_gain(target)
         future = signal[n:]
         future *= self.master_volume * self._airplay_gain
-        self.guard.apply(target, future)
+        # Keep untouched native-rate lossless PCM transparent. Protect decoded
+        # lossy audio, converted rates and EQ boosts against peaks between
+        # samples, which a sample-only meter cannot see.
+        q = self.playing_quality
+        processed = self.eq.filter is not None or (
+            q is not None
+            and (q.codec not in (AudioCodec.ALAC, AudioCodec.PCM) or q.sample_rate != self._sample_rate)
+        )
+        self.guard.apply(target, future, intersample=processed)
 
     def _timing_error(self, now_ns: int, time_info) -> int | None:
         """Positive means the first sample is early. Compare at the DAC, not callback entry."""
@@ -554,7 +573,7 @@ class AudioPlayer:
             locked = error is not None
             acquiring = locked and not self.sync_active
             self.sync_active = locked
-            slew = 0
+            drift = 0.0
             if error is None:
                 if self._prebuffering:
                     if self._queued_frames < self._target_prebuffer_frames():
@@ -572,16 +591,26 @@ class AudioPlayer:
             else:
                 manual = self._nudge != 0
                 self._nudge = 0
-                if self._prebuffering or acquiring or manual or abs(error) > self._sample_rate * 0.025:
-                    self._filtered_error = 0.0
+                initial = self._prebuffering or acquiring or manual
+                # A single delayed callback or erratic driver timestamp must
+                # not discard a block of music or introduce a silent gap.
+                if not initial and abs(error) > self._sample_rate * 0.025:
+                    sign = 1 if error > 0 else -1
+                    self._outlier = self._outlier + sign if sign * self._outlier > 0 else sign
+                    if abs(self._outlier) < 3:
+                        error = 0
                 else:
-                    # Filter callback jitter. Correct sustained device drift by a
-                    # single interpolated frame per block, without gaps or clicks.
+                    self._outlier = 0
+                if initial or abs(self._outlier) >= 3:
+                    self._filtered_error = 0.0
+                    self._outlier = 0
+                else:
                     self._filtered_error += 0.08 * (error - self._filtered_error)
-                    if abs(self._filtered_error) > self._sample_rate * 0.002:
-                        slew = 1 if self._filtered_error > 0 else -1
+                    drift = self._filtered_error / self._sample_rate
                     error = 0
 
+            if self._prebuffering or error:
+                self._slew.reset()
             if error < 0:
                 skipped = self._read(-error)
                 if not self._queue:
@@ -603,14 +632,18 @@ class AudioPlayer:
             count = frames - start
             target = outdata[start:]
             read = count
-            if slew and count == _BLOCK_SIZE and self._queued_frames >= count - slew:
-                source = self._drift_buffer[: count - slew]
-                self._read(len(source), source)
-                _correct_drift(source, target)
-            elif (read := self._read(count, target)) < count:
-                self._prebuffering = True
-                self._underrun(now)
-            self._render(target[:read])
+            corrected = 0
+            if count == _BLOCK_SIZE and self._queued_frames >= count + 34:
+                corrected = self._slew.render(
+                    self._scratch, drift, self._read, self._preview, self._queued_frames
+                )
+            if not corrected:
+                read = self._read(count, target)
+                self._slew.remember(target[:read])
+                if read < count:
+                    self._prebuffering = True
+                    self._underrun(now)
+            self._render(target[:read], corrected)
             if read and (self._recover or read < count):
                 # Ease partial-block gaps to silence and back. Use the entire
                 # ramp even when only a few frames remain in the queue.

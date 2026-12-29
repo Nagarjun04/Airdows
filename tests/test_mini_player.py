@@ -60,7 +60,7 @@ async def test_mode_changes_persist_without_changing_identity_or_hotspot_prefere
             assert desc.features & Feature.SUPPORTS_BUFFERED_AUDIO
             assert desc.features & Feature.AUDIO_FORMAT_2
             assert not desc.features & Feature.AUDIO_FORMAT_3
-            assert desc.info_plist()["supportedFormats"]["bufferStream"] == 0x240000
+            assert desc.info_plist()["supportedFormats"]["bufferStream"] == 0x3C0000
             assert desc.raop_txt()[b"cn"] == b"1"
             assert AirdowsConfig.load(saved).quality_mode == QualityMode.PREFER
             await server.change_quality_mode(QualityMode.CLASSIC)

@@ -113,7 +113,7 @@ def test_wasapi_exclusive_falls_back_to_shared(fail):
     ):
         sd.PortAudioError = OSError
         sd.query_hostapis.return_value = {"name": "Windows WASAPI"}
-        sd.OutputStream.side_effect = output
+        sd.OutputStream.side_effect = sd.RawOutputStream.side_effect = output
         assert player.start(44100) == (48000 if fail else 44100)
         assert player.exclusive_active is not fail
         assert ("extra_settings" in sd.OutputStream.call_args.kwargs) is not fail

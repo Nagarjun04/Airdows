@@ -1,4 +1,4 @@
-"""Stereo EQ and sample-peak protection for the output stream."""
+"""Stereo EQ and peak protection for the output stream."""
 
 import numpy as np
 
@@ -130,6 +130,19 @@ class Equalizer:
         return result
 
 
+def _interpolation_kernel():
+    # Evaluate the three points between each pair of samples. This is a
+    # sidechain only, never a resampling pass over the audible signal.
+    positions = np.arange(-23, 25)
+    offsets = np.array([0.25, 0.5, 0.75])[:, None]
+    kernel = np.sinc(positions - offsets) * np.kaiser(len(positions), 9)
+    return (kernel / kernel.sum(axis=1, keepdims=True)).astype(np.float32)
+
+
+_INTERPOLATION = _interpolation_kernel()
+_INTERPOLATION_BOUND = np.abs(_INTERPOLATION).sum(axis=1).max()
+
+
 class PeakGuard:
     """Linked stereo gain with 4 ms of queued lookahead and gradual recovery.
 
@@ -142,13 +155,37 @@ class PeakGuard:
         self._release = 1 / (0.35 * rate)
         self._hold_frames = round(0.040 * rate)
         self._index = np.arange(2048, dtype=np.float64)
+        self._history = np.empty((24, 2), np.float32)
+        self._analysis = np.empty((2048 + 48, 2), np.float32)
         self.reset()
 
     def reset(self):
         self.gain = 1.0
         self._hold = 0
+        self._has_history = False
 
-    def apply(self, output, future):
+    def _intersample_peaks(self, output, future, peak):
+        """Estimate reconstructed peaks across packet and callback boundaries."""
+        pad = len(self._history)
+        n = len(peak)
+        data = self._analysis[: n + 2 * pad]
+        data[:pad] = self._history if self._has_history else output[0]
+        data[pad : pad + len(output)] = output
+        data[pad + len(output) : pad + n] = future
+        data[pad + n :] = data[pad + n - 1]
+        self._history[:] = data[len(output) : len(output) + pad]
+        self._has_history = True
+        # Skip convolution when the maximum possible peak is below full scale.
+        if np.abs(data).max() * _INTERPOLATION_BOUND <= 1:
+            return
+        # Contiguous channels keep the filter's inner loop vectorizable.
+        windows = np.lib.stride_tricks.sliding_window_view(data.T.copy(), 2 * pad, axis=1)
+        interpolated = np.einsum("cnt,pt->cpn", windows, _INTERPOLATION)
+        maxima = np.abs(interpolated).max(axis=(0, 1))
+        np.maximum(peak, maxima[:-1], out=peak)
+        np.maximum(peak, maxima[1:], out=peak)
+
+    def apply(self, output, future, *, intersample=False):
         """Apply only the attenuation required by current or upcoming peaks."""
         if not len(output):
             return
@@ -156,11 +193,15 @@ class PeakGuard:
             for i in range(0, len(output), 1024):
                 part = output[i : i + 1024]
                 preview = output[i + len(part) : i + len(part) + self.lookahead]
-                self.apply(part, preview if len(preview) else future)
+                self.apply(part, preview if len(preview) else future, intersample=intersample)
             return
         peak = np.maximum(np.abs(output[:, 0]), np.abs(output[:, 1]))
         if len(future):
             peak = np.concatenate((peak, np.maximum(np.abs(future[:, 0]), np.abs(future[:, 1]))))
+        if intersample:
+            self._intersample_peaks(output, future, peak)
+        else:
+            self._has_history = False
         if self.gain == 1.0 and peak.max() <= 1:
             return
         # Backward envelope bounds the attack slope. Each sample's own

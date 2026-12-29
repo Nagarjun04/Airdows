@@ -173,9 +173,11 @@ class ReceiverDescriptor:
         # The RAOP TXT defaults describe classic playback. AirPlay 2 senders
         # discover buffered lossless support separately in GET /info.
         alac_44100_16 = 1 << 18
-        alac_48000_24 = 1 << 21
+        # Bits 18–21 represent both 16- and 24-bit stereo at 44.1 and 48 kHz.
+        # This field is distinct from the discovery feature flags above.
+        alac_stereo = sum(1 << bit for bit in range(18, 22))
         aac_stereo = (1 << 22) | (1 << 23)
-        buffered = alac_44100_16 | alac_48000_24
+        buffered = alac_stereo
         if self.quality_mode == QualityMode.AUTOMATIC:
             buffered |= aac_stereo
         elif self.quality_mode == QualityMode.CLASSIC:
@@ -198,7 +200,7 @@ class ReceiverDescriptor:
             "statusFlags": self.status_flags,
             "features": self.features,
             "supportedFormats": {
-                "audioStream": alac_44100_16,
+                "audioStream": alac_stereo if buffered else alac_44100_16,
                 "bufferStream": buffered,
             },
             "keepAliveLowPower": True,

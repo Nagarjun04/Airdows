@@ -35,7 +35,7 @@ def quality_lines(q: AudioQuality | None, paused: bool = False) -> tuple[str, st
     return (
         f"{heading}  ·  {mode}",
         f"{codec}{depth} · {q.sample_rate / 1000:g} kHz · {kbps}",
-        f"32-bit float PCM · {q.output_rate / 1000:g} kHz · {q.output_kbps:,} kbps",
+        f"{q.output_label} · {q.output_rate / 1000:g} kHz · {q.output_kbps:,} kbps",
     )
 
 

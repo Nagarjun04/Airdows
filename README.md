@@ -9,7 +9,9 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.8.1
+## Airdows 0.8.2
+
+This audio update expands stereo ALAC playback, handles longer buffered frames and smooths clock corrections across Windows audio callbacks. For a neutral comparison, use **Flat** or **Bypass EQ**, select **Stereo**, then try **Prefer Lossless** before reconnecting. Check **Input** to see what arrived.
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
@@ -34,7 +36,7 @@ Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-cl
 
 Start at a comfortable volume. Choose **Laptop** for more emphasis around 125–250 Hz and clearer vocals, or try **Bass Boost** with headphones or larger speakers. **Bypass EQ** lets you compare the original sound without losing your curve. **Flat** resets all bands and preamp gain to zero. Double-click a band to reset it or use the up and down arrow keys for 1 dB adjustments.
 
-EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
+EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. It also estimates peaks between samples at four times the playback rate for AAC, Opus, resampled audio and EQ. Flat native-rate lossless playback bypasses that extra processing. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
 
 The [signal tests](tests/test_output_sound.py) measure the delivered frequency response, stereo balance, clipping protection and rate conversion with synthetic audio. EQ changes the tonal balance. It cannot restore information lost in an AAC stream.
 
@@ -42,7 +44,7 @@ The [signal tests](tests/test_output_sound.py) measure the delivered frequency r
 
 The timeline requires sender duration information. Experimental seek is enabled when a compatible remote explicitly offers it. Click the bar or use arrow keys to skip ten seconds. If it does not respond, seek on the phone.
 
-**WASAPI exclusive** tries the incoming rate on the next output open and falls back to shared playback if unavailable. Exclusive playback can prevent other apps using the device and uses Airdows software volume. Start with a low **Speaker level**. **Phone volume limit** caps new phone volume commands. The current Windows volume and manual changes in Windows are unaffected.
+**WASAPI exclusive** tries the incoming rate on the next output open. It looks for native 32-bit float, 32-bit integer or packed 24-bit PCM first, then tries driver conversion and falls back to shared playback if unavailable. Native 24-bit output preserves exact 16- and 24-bit samples at unity gain and dithers fractional results after processing. Exclusive playback can prevent other apps using the device and uses Airdows software volume. Start with a low **Speaker level**. **Phone volume limit** caps new phone volume commands. The current Windows volume and manual changes in Windows are unaffected.
 
 ## Install on Windows
 
@@ -124,10 +126,10 @@ Both lossless modes are experimental. Some iPhones or apps may refuse to connect
 During playback, **Lossless** identifies ALAC or PCM on the AirPlay connection. **Lossy** identifies AAC or Opus. The label follows the audio reaching playback, even when a sender changes formats between songs. Choose **Audio details** for an explanation and a shortcut to Windows Sound settings.
 
 - **Input** shows the AirPlay codec, sample rate and audio payload in kbps. Airdows measures compressed audio over about one second of music, excluding packet headers and network overhead. PCM uses its fixed bitrate. The bit depth is shown for PCM and Apple Lossless (ALAC).
-- **Output** shows the stereo 32-bit floating-point PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
+- **Output** shows the stereo PCM that Airdows sends to Windows. At 48 kHz this is 3,072 kbps for shared 32-bit float or 2,304 kbps for native packed 24-bit playback. This number describes the app’s output buffer. It cannot tell you the bitrate of the original recording or what a Bluetooth device receives.
 - Check **Audio details** to see when Windows uses the same sample rate as the incoming audio. Airdows converts only when needed and keeps the output device open across buffered AAC and ALAC changes.
 
-Airdows advertises 16-bit/44.1 kHz ALAC and buffered 24-bit/48 kHz ALAC alongside AAC stereo. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
+Automatic advertises stereo ALAC at 16 or 24 bits and 44.1 or 48 kHz, alongside buffered AAC stereo. The [playback tests](tests/test_playback_fidelity.py) check all four ALAC combinations, AAC decoding and native PCM packing. The sender chooses what to transmit. For Apple Music, turn on [Lossless Audio](https://support.apple.com/en-us/118295) on your iPhone and choose Lossless for Wi-Fi streaming. Reconnect to Airdows and check **Input**. A lossless AirPlay connection can still carry a song that was compressed earlier. Volume, timing corrections and Windows processing can also change samples.
 
 For **Dolby Atmos**, open **Audio details** to see which spatial sound modes Windows reports for your output and which one is active. Choose **Open Sound settings**, select the device, and check [Spatial sound](https://support.microsoft.com/en-us/windows/hardware/drivers/how-to-turn-on-spatial-sound-in-windows). Dolby Access may be required. Airdows delivers stereo to Windows. It does not decode or pass through native Atmos objects or turn a stereo song into an Atmos mix.
 
