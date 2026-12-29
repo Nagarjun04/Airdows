@@ -401,6 +401,18 @@ def test_update_only_newer_stable_tags():
 
 
 def test_settings_actions_and_compact_player(tmp_path):
+    # Each installed app runs one Tk interpreter. Start a fresh process so
+    # earlier desktop tests and their Tcl shutdown cannot affect this test.
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+    subprocess.run([sys.executable, __file__, str(tmp_path)], env=env, timeout=45, check=True)
+
+
+def _exercise_player(tmp_path):
     import tkinter as tk
 
     from airdows.windows.panel import ReceiverPanel
@@ -473,3 +485,10 @@ def test_settings_actions_and_compact_player(tmp_path):
         finally:
             panel.root.destroy()
             app._loop.close()
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    _exercise_player(Path(sys.argv[1]))
