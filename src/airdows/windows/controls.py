@@ -84,13 +84,16 @@ def dark_mode(theme):
     return theme == "Dark"
 
 
+PANEL_HEIGHT = 648
+
+
 class Controls:
     """Place controls in logical pixels so resizing artwork cannot move the window."""
 
     def __init__(self, root):
         self.scale = min(
             root.winfo_fpixels("1i") / 96,
-            (root.winfo_screenheight() - 108) / 592,
+            (root.winfo_screenheight() - 108) / PANEL_HEIGHT,
             (root.winfo_screenwidth() - 16) / 420,
         )
         self.images = {}

@@ -105,7 +105,7 @@ class AudioDecoder:
                     format="flt",
                     layout="stereo",
                     rate=self.target_sample_rate,
-                    options={"filter_size": "96", "cutoff": "0.97", "kaiser_beta": "10"},
+                    options={"filter_size": "192", "cutoff": "0.96", "kaiser_beta": "14"},
                     threads=1,
                 )
             except TypeError:

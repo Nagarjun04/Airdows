@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from airdows.app import AirdowsEngine, PlaybackState
-from airdows.audio.effects import PRESETS, Equalizer, spectrum
+from airdows.audio.effects import PRESETS, Equalizer, PeakGuard, spectrum
 from airdows.audio.player import AudioPlayer
 from airdows.config import AirdowsConfig, QualityMode
 from airdows.protocol.rooms import RoomLink, local_peer, timeline_id
@@ -66,6 +66,9 @@ def test_stereo_eq_chunk_boundaries_and_spectrum(name):
     streaming = Equalizer(48000, PRESETS[name])
     result = np.concatenate([streaming.process(x[i : i + 352]) for i in range(0, len(x), 352)])
     assert np.allclose(result, expected, atol=1e-6)
+    # The EQ can exceed full scale before software volume is applied.
+    # Test the final peak constraint where it now runs, after gain.
+    PeakGuard(48000).apply(result, result[:0])
     assert np.abs(result).max() <= 1
     bins = spectrum(result, 48000)
     assert len(bins) == 24 and 0.7 < max(bins) <= 1 and min(bins) < 0.1
@@ -434,8 +437,20 @@ def _exercise_player(tmp_path):
     ):
         panel = app._panel = ReceiverPanel(app, render_tray_icon())
         try:
-            panel.advanced()
+            panel.eq_button.invoke()
             tools = panel.tools
+            assert tools.tab == "Sound" and "EQ" in panel.eq_button["text"]
+            tools.select_preset("Laptop")
+            assert "Laptop" in panel.eq_value["text"]
+            tools.compare.invoke()
+            assert cfg.eq_bypass and not any(app.engine.player.levels)
+            assert cfg.eq_db == PRESETS["Laptop"]
+            tools.compare.invoke()
+            assert not cfg.eq_bypass and app.engine.player.levels == tuple(PRESETS["Laptop"])
+            tools.set_preamp("-3 dB")
+            assert app.engine.player.levels[2] == 1
+            tools.set_preamp("0 dB")
+            tools.select_preset("Flat")
             for tab in tools.tabs:
                 tools.links[tab].invoke()
                 assert tools.tab == tab

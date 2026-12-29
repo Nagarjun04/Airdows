@@ -93,7 +93,9 @@ class AirdowsTrayApp:
                 f"Version {self.latest} is available" if self.latest else "You’re up to date"
             )
             if auto and self.latest and self._icon and self.config.auto_updates:
-                self._icon.notify("See More settings › About for release notes.", self.update_status)
+                self._icon.notify(
+                    "See EQ & more settings › About for release notes.", self.update_status
+                )
 
         self._submit(asyncio.to_thread(check_update), ready)
 
@@ -386,7 +388,7 @@ class AirdowsTrayApp:
             ),
             Menu.SEPARATOR,
             MenuItem("Compact player", lambda: self._post(self._panel.compact)),
-            MenuItem("More settings…", lambda: self._post(self._panel.advanced)),
+            MenuItem("EQ & more settings…", lambda: self._post(self._panel.advanced)),
             MenuItem(
                 "Disconnect",
                 lambda: self._post(self.disconnect),

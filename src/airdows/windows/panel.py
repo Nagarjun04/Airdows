@@ -11,12 +11,13 @@ from PIL import Image, ImageTk
 
 from ..app import PlaybackState
 from ..audio import list_wasapi_output_devices
+from ..audio.effects import preset_name
 from ..audio.quality import AudioQuality
 from ..config import QualityMode
 from ..protocol import AudioCodec
 from .artwork import ACCENT, AMBER, INK, MUTED, PAPER, RULE, WHITE, speaker_scene
 from .autostart import is_autostart_enabled
-from .controls import Controls, dark_mode
+from .controls import PANEL_HEIGHT, Controls, dark_mode
 from .miniplayer import MiniPlayer, _fit
 from .spatial import spatial_status
 
@@ -52,6 +53,7 @@ class ReceiverPanel(Controls):
         root.resizable(False, False)
         root.protocol("WM_DELETE_WINDOW", self.hide)
         root.bind("<Escape>", self.escape)
+        root.bind("<Control-e>", lambda _: self.advanced())
         root.bind("<Control-comma>", lambda _: self.page(True))
         root.bind("<FocusIn>", lambda event: self.app.check_network() if event.widget == root else None)
         self.app_icon = ImageTk.PhotoImage(image)
@@ -66,7 +68,7 @@ class ReceiverPanel(Controls):
         self.build_settings()
         self.page(False)
         self.refresh()
-        w, h = self.px(420), self.px(592)
+        w, h = self.px(420), self.px(PANEL_HEIGHT)
         x = max(0, (root.winfo_screenwidth() - w) // 2)
         y = max(0, (root.winfo_screenheight() - h) // 2 - self.px(28))
         root.geometry(f"{w}x{h}+{x}+{y}")
@@ -77,7 +79,9 @@ class ReceiverPanel(Controls):
         if not self.tools or not self.tools.win.winfo_exists():
             self.tools = Preferences(self)
         self.tools.page(tab)
+        self.tools.win.deiconify()
         self.tools.win.lift()
+        self.tools.win.focus_set()
 
     def compact(self):
         from .preferences import Floating
@@ -103,6 +107,26 @@ class ReceiverPanel(Controls):
         self.page(was_settings)
         self.refresh()
         self.show()
+
+    def eq_shortcut(self, parent, y):
+        card = self.card(parent, y, 46)
+        self.icon(card, "mode", 16, 13, color=ACCENT)
+        btn = self.button(
+            card, "EQ & more settings", self.advanced, 45, 4, 191, 38, bold=True, anchor="w", size=15
+        )
+        value = self.button(card, "", self.advanced, 236, 4, 129, 38, anchor="e", color=MUTED)
+        card.bind("<Button-1>", lambda _: self.advanced())
+        for child in card.winfo_children():
+            if isinstance(child, tk.Label):
+                child.configure(cursor="hand2")
+                child.bind("<Button-1>", lambda _: self.advanced())
+        return btn, value
+
+    def refresh_eq(self):
+        cfg = self.app.config
+        name = "Bypassed" if cfg.eq_bypass else preset_name(cfg.eq_db)
+        for value in (self.eq_value, self.settings_eq_value):
+            value.configure(text=name + "   ›")
 
     def build_home(self, image):
         home = self.home
@@ -178,18 +202,19 @@ class ReceiverPanel(Controls):
             key = self.label(self.quality, heading, 6, y, 55, 21, 13, color=MUTED)
             value = self.label(self.quality, "", 64, y, 288, 21, 13)
             self.metrics.append((key, value))
+        self.eq_button, self.eq_value = self.eq_shortcut(home, 525)
         self.network = self.button(
-            home, "", lambda: self.page(True), 20, 526, 230, 27, anchor="w", bg=PAPER, bold=True
+            home, "", lambda: self.page(True), 20, 582, 230, 27, anchor="w", bg=PAPER, bold=True
         )
         self.network_note = self.label(
-            home, "Checking connection…", 22, 553, 230, 20, 13, bg=PAPER, color=MUTED
+            home, "Checking connection…", 22, 609, 230, 20, 13, bg=PAPER, color=MUTED
         )
         self.button(
             home,
             "Hide to tray",
             self.hide,
             256,
-            526,
+            582,
             146,
             50,
             pill=ACCENT,
@@ -206,7 +231,8 @@ class ReceiverPanel(Controls):
         )
         self.label(page, "Settings", 90, 14, 240, 36, 19, bold=True, bg=PAPER, anchor="center")
         self.button(page, "Quit", self.app.quit, 344, 15, 56, 34, color="#bc303c", bg=PAPER, bold=True)
-        audio = self.card(page, 64, 178, lines=(44, 88, 132))
+        self.settings_eq_button, self.settings_eq_value = self.eq_shortcut(page, 64)
+        audio = self.card(page, 120, 178, lines=(44, 88, 132))
         self.values = {}
         for i, (key, label, command) in enumerate(
             (
@@ -218,7 +244,7 @@ class ReceiverPanel(Controls):
         ):
             self.label(audio, label, 16, 6 + i * 44, 116, 32, bold=True)
             self.values[key] = self.button(audio, "", command, 134, 6 + i * 44, 230, 32, anchor="e")
-        options = self.card(page, 254, 118, lines=(64,))
+        options = self.card(page, 310, 118, lines=(64,))
         self.label(options, "Sync iPhone volume", 16, 9, 287, 24, 15, bold=True)
         self.label(
             options, "Changes volume for all apps on this output.", 16, 32, 290, 21, 13, color=MUTED
@@ -238,7 +264,7 @@ class ReceiverPanel(Controls):
             lambda: self.app.set_autostart(self.autostart.get()),
             74,
         )
-        network = self.card(page, 384, 146, lines=(99,))
+        network = self.card(page, 440, 146, lines=(99,))
         self.icon(network, "wifi", 16, 13, color=ACCENT)
         self.network_title = self.label(network, "Network", 46, 7, 316, 30, 15, bold=True)
         self.note = self.label(network, "Checking network settings…", 16, 37, 348, 52, 14, color=MUTED)
@@ -249,16 +275,15 @@ class ReceiverPanel(Controls):
         self.action.configure(state="disabled")
         self.button(network, "Refresh", self.refresh_network, 260, 107, 104, 30, anchor="e")
         self.test_address = self.label(
-            page, "", 22, 537, 378, 21, 13, bg=PAPER, color=MUTED, anchor="center"
+            page, "", 22, 593, 378, 21, 13, bg=PAPER, color=MUTED, anchor="center"
         )
-        self.button(page, "Audio details", self.audio_details, 12, 557, 139, 28, bg=PAPER)
-        self.button(page, "More settings", self.advanced, 151, 557, 130, 28, bg=PAPER, bold=True)
-        self.button(page, "About  ›", lambda: self.advanced("About"), 284, 557, 109, 28, bg=PAPER)
+        self.button(page, "Audio details", self.audio_details, 51, 613, 139, 28, bg=PAPER)
+        self.button(page, "About  ›", lambda: self.advanced("About"), 221, 613, 139, 28, bg=PAPER)
 
     def page(self, settings):
         self.in_settings = settings
         (self.home if settings else self.settings).place_forget()
-        self.place(self.settings if settings else self.home, 0, 0, 420, 592)
+        self.place(self.settings if settings else self.home, 0, 0, 420, PANEL_HEIGHT)
         if self.root.winfo_viewable():
             (self.back if settings else self.settings_button).focus_set()
         if settings:
@@ -334,7 +359,7 @@ class ReceiverPanel(Controls):
         blocked = self.app.engine.server.blocked
         self.instructions.configure(
             text=(
-                f"{blocked}  ·  Receiving paused\nReview More settings › Access."
+                f"{blocked}  ·  Receiving paused\nReview EQ & more settings › Access."
                 if blocked
                 else "Open Control Center on your iPhone, then\ntap AirPlay and select this speaker."
                 if online
@@ -349,6 +374,7 @@ class ReceiverPanel(Controls):
             (self.quality if idle else self.options).place_forget()
             self.place(self.identity if idle else self.playing, 20, 64, 380, 304)
             self.place(self.options if idle else self.quality, 12, 45, 356, 84)
+        self.refresh_eq()
         self.mini.refresh(st)
         self.mode.configure(text=f"{cfg.quality_mode}   ▾")
         device = self.app.engine.player.device_name or cfg.output_device or "Windows default"
@@ -558,7 +584,7 @@ class ReceiverPanel(Controls):
         if self.app.engine.server.blocked:
             name, msg = (
                 self.app.engine.server.blocked,
-                "Receiving is off. Review More settings › Access to resume.",
+                "Receiving is off. Review EQ & more settings › Access to resume.",
             )
         elif offline:
             name, msg = (

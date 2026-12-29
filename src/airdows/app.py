@@ -126,7 +126,9 @@ class AirdowsEngine:
             "buffer_mode": self.config.buffer_mode,
             "channel": self.config.channel,
             "timing": "PTP" if self.server.ptp_available else "NTP",
-            "eq_active": any(self.config.eq_db),
+            "eq_active": any(self.player.levels),
+            "eq_bypass": self.config.eq_bypass,
+            "preamp_db": self.config.eq_preamp_db,
         }
 
     def _notify(self) -> None:

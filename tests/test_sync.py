@@ -119,19 +119,21 @@ def test_ntp_probe_matches_origin_and_compensates_round_trip():
 
 def test_late_frames_and_live_adjustment_on_an_unlocked_output():
     player = AudioPlayer()
-    ramp = np.repeat(np.arange(44100, dtype=np.float32)[:, None], 2, axis=1)
+    # Encode the sample index as normalized PCM so the output guard stays idle.
+    scale = 65536.0
+    ramp = np.repeat(np.arange(44100, dtype=np.float32)[:, None], 2, axis=1) / scale
     player.enqueue(ramp, ANCHOR["rtpTime"], clock_at(NS))
-    assert render(player, 1_600_000_000)[0] == 4410
+    assert render(player, 1_600_000_000)[0] == 4410 / scale
     player.flush()
     assert not player.sync_active
     player.enqueue(ramp)
-    assert render(player, 2 * NS)[-1] == 511
+    assert render(player, 2 * NS)[-1] == 511 / scale
     player.set_latency_offset_ms(10)
     block = render(player, 2 * NS)
     assert np.all(block[:441] == 0)
-    assert block[441] == 512
+    assert block[441] == 512 / scale
     player.set_latency_offset_ms(0)
-    assert render(player, 2 * NS)[0] == 1024
+    assert render(player, 2 * NS)[0] == 1024 / scale
 
 
 def test_no_clock_falls_back_without_hanging_or_discarding_music():

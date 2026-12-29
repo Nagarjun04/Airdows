@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -13,7 +14,7 @@ import numpy as np
 import sounddevice as sd
 
 from ..protocol.timing import PlaybackClock, PtpClockService
-from .effects import Equalizer
+from .effects import Equalizer, PeakGuard, design_filter
 from .quality import AudioQuality
 
 log = logging.getLogger("airdows.audio.player")
@@ -192,7 +193,7 @@ class AudioPlayer:
         self._paused = False
 
         self.levels = (0,) * 10
-        self.eq = Equalizer(self._sample_rate, self.levels)
+        self._reset_output()
         self.mode = "Standard"
         self.channel = "Stereo"
         self.exclusive = self.exclusive_active = False
@@ -205,11 +206,26 @@ class AudioPlayer:
         self.timeline = 0
         self.dac_ms = 0.0
 
+    def _reset_output(self):
+        self.eq = Equalizer(self._sample_rate, self.levels)
+        self.guard = PeakGuard(self._sample_rate)
+        self._scratch = np.empty((_BLOCK_SIZE + self.guard.lookahead, 2), np.float32)
+        self._edge = np.linspace(0, 1, max(2, round(self._sample_rate * 0.003)), dtype=np.float32)[
+            :, None
+        ]
+        self._recover = False
+
     def configure(self, config):
-        levels = tuple(config.eq_db)
+        levels = (
+            (0,) * 10
+            if config.eq_bypass
+            else tuple(level + config.eq_preamp_db for level in config.eq_db)
+        )
         if levels != self.levels:
-            self.levels = levels
-            self.eq = Equalizer(self._sample_rate, levels)
+            response = design_filter(self._sample_rate, levels)
+            with self._lock:
+                self.levels = levels
+                self.eq.change(response, self._started and not self._prebuffering)
         self.exclusive = config.exclusive
         self.mode = config.buffer_mode
         self.channel = config.channel
@@ -228,6 +244,7 @@ class AudioPlayer:
                 "buffer_ms": round(self._target_prebuffer_frames() * 1000 / self._sample_rate),
                 "dac_ms": round(self.dac_ms, 2),
                 "underruns": self.underruns,
+                "peak_reduction_db": abs(round(20 * math.log10(max(self.guard.gain, 1e-9)), 1)),
                 "sync": self.sync_active,
                 "error_ms": round(self._filtered_error * 1000 / self._sample_rate, 3)
                 if self.sync_active
@@ -316,7 +333,7 @@ class AudioPlayer:
                 self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
                 self._sample_rate = round(stream.samplerate)
                 self._fade = self._gain_ramp(self._sample_rate)
-                self.eq = Equalizer(self._sample_rate, self.levels)
+                self._reset_output()
                 self.exclusive_active = exclusive
                 self.dac_ms = 1000 * self._output_latency
                 self._started = True
@@ -362,7 +379,6 @@ class AudioPlayer:
         """Queue decoded float32 stereo PCM frames for playback."""
         if pcm.size == 0:
             return
-        pcm = self.eq.process(pcm)
         max_frames = int(self._sample_rate * (2.5 + self.latency_offset_ms / 1000))
         with self._lock:
             if not self._queue:
@@ -380,7 +396,9 @@ class AudioPlayer:
             self._queue.clear()
             self.samples = None
             self.peer_ms = self.timeline = self.peer_timeline = 0
-            self.eq.history.fill(0)
+            self.eq.reset()
+            self.guard.reset()
+            self._recover = False
             self.playing_quality = None
             self._nudge = 0
             self._filtered_error = 0.0
@@ -454,6 +472,39 @@ class AudioPlayer:
                 self._queue.popleft()
         return read
 
+    def _preview(self, dest):
+        """Peek into the next queued packets without consuming any timestamps."""
+        pos = 0
+        for block in self._queue:
+            take = min(len(dest) - pos, len(block.pcm) - block.pos)
+            dest[pos : pos + take] = block.pcm[block.pos : block.pos + take]
+            pos += take
+            if pos == len(dest):
+                break
+        return pos
+
+    def _render(self, target):
+        n = len(target)
+        if not n:
+            return
+        # Use the rendered stream's history even when Flat, so switching EQ
+        # doesn't introduce a cold start. Future frames only inform the limiter.
+        scratch = self._scratch
+        if n > _BLOCK_SIZE:
+            scratch = np.empty((n + self.guard.lookahead, 2), np.float32)
+        scratch[:n] = target
+        ahead = self._preview(scratch[n : n + self.guard.lookahead])
+        signal = self.eq.process(scratch[: n + ahead], advance=n)
+        if self.channel == "Left":
+            signal[:, 1] = signal[:, 0]
+        elif self.channel == "Right":
+            signal[:, 0] = signal[:, 1]
+        target[:] = signal[:n]
+        self._apply_gain(target)
+        future = signal[n:]
+        future *= self.master_volume * self._airplay_gain
+        self.guard.apply(target, future)
+
     def _timing_error(self, now_ns: int, time_info) -> int | None:
         """Positive means the first sample is early. Compare at the DAC, not callback entry."""
         head = self._queue[0]
@@ -494,6 +545,7 @@ class AudioPlayer:
                 if not self._queue:
                     if not self._prebuffering and not self._paused:
                         self._underrun(now)
+                        self._recover = True
                     self._prebuffering = True
                     self.sync_active = False
                 return
@@ -550,17 +602,29 @@ class AudioPlayer:
             start = max(0, error)
             count = frames - start
             target = outdata[start:]
+            read = count
             if slew and count == _BLOCK_SIZE and self._queued_frames >= count - slew:
                 source = self._drift_buffer[: count - slew]
                 self._read(len(source), source)
                 _correct_drift(source, target)
-            elif self._read(count, target) < count:
+            elif (read := self._read(count, target)) < count:
                 self._prebuffering = True
                 self._underrun(now)
-            if self.channel == "Left":
-                target[:, 1] = target[:, 0]
-            elif self.channel == "Right":
-                target[:, 0] = target[:, 1]
-            self._apply_gain(target)
+            self._render(target[:read])
+            if read and (self._recover or read < count):
+                # Ease partial-block gaps to silence and back. Use the entire
+                # ramp even when only a few frames remain in the queue.
+                ramp = (
+                    self._edge
+                    if read >= len(self._edge)
+                    else np.linspace(0, 1, read, dtype=np.float32)[:, None]
+                )
+                if self._recover:
+                    target[: len(ramp)] *= ramp
+                self._recover = read < count
+                if self._recover:
+                    target[read - len(ramp) : read] *= ramp[::-1]
+            if _status and getattr(_status, "output_underflow", False):
+                self._underrun(now)
             if self.visualizer:
                 self.samples = outdata.copy()

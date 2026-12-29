@@ -12,7 +12,7 @@ from PIL import ImageTk
 from .. import __version__
 from ..app import PlaybackState
 from ..audio import list_wasapi_output_devices
-from ..audio.effects import BANDS, PRESETS, spectrum
+from ..audio.effects import BANDS, PRESETS, preset_name, spectrum
 from ..discovery import detect_local_ipv4_addresses
 from ..protocol.rooms import local_peer
 from ..updates import PROFILE, RELEASES, SUPPORT
@@ -89,9 +89,11 @@ class Floating:
         win.protocol("WM_DELETE_WINDOW", panel.hide)
         win.bind("<Escape>", lambda _: panel.hide())
         self.cover = panel.label(win, "", 14, 15, 88, 88)
-        self.title = panel.label(win, "", 117, 11, 206, 26, 16, bold=True)
+        self.title = panel.label(win, "", 117, 11, 154, 26, 16, bold=True)
         self.artist = panel.label(win, "", 117, 38, 235, 20, 13, color=MUTED)
         panel.button(win, "Open", panel.show, 320, 10, 48, 27, size=12)
+        panel.button(win, "EQ", panel.advanced, 274, 10, 41, 27, size=12, bold=True)
+        win.bind("<Control-e>", lambda _: panel.advanced())
         self.buttons = {}
         for i, key in enumerate(("previous", "toggle", "next")):
             self.buttons[key] = panel.button(
@@ -132,7 +134,7 @@ class Floating:
         self.photo = ImageTk.PhotoImage(rounded(cover or record_icon(p.px(88)), p.px(12)))
         self.cover.configure(image=self.photo)
         self.title.configure(
-            text=_fit(self.title, state.track_title or p.app.config.speaker_name, p.px(203))
+            text=_fit(self.title, state.track_title or p.app.config.speaker_name, p.px(150))
         )
         self.artist.configure(
             text=_fit(self.artist, state.track_artist or p.app.status_text(), p.px(225))
@@ -257,6 +259,8 @@ class Preferences:
             self.p.advanced("Player")
         elif key in (
             "eq_db",
+            "eq_preamp_db",
+            "eq_bypass",
             "master_volume",
             "exclusive",
             "channel",
@@ -307,11 +311,17 @@ class Preferences:
             self.set(key, v / scale if scale != 1 else v)
 
     def build_sound(self):
-        self.label("Equalizer", 66, 15, True, INK, w=192)
-        preset = next((name for name, values in PRESETS.items() if values == self.cfg.eq_db), "Custom")
-        self.preset = self.menu(
-            preset, PRESETS, lambda name: self.set("eq_db", list(PRESETS[name])), 279, 62, 198
+        self.label("Equalizer", 66, 15, True, INK, w=100)
+        self.compare = self.action(
+            "Enable EQ" if self.cfg.eq_bypass else "Bypass EQ",
+            self.bypass,
+            146,
+            62,
+            121,
+            self.cfg.eq_bypass,
         )
+        preset = preset_name(self.cfg.eq_db)
+        self.preset = self.menu(preset, PRESETS, self.select_preset, 279, 62, 198)
         self.gains = []
         for i, hz in enumerate(BANDS):
             x = 23 + i * 46
@@ -329,8 +339,17 @@ class Preferences:
                 color=MUTED,
                 anchor="center",
             )
-        self.label("±12 dB   ·   Boosts reserve headroom to reduce clipping.", 246, 12)
-        self.separator(283)
+        self.preamp = self.menu(
+            f"Preamp  {self.cfg.eq_preamp_db} dB",
+            [f"{i} dB" for i in range(0, -13, -1)],
+            self.set_preamp,
+            20,
+            246,
+            167,
+        )
+        self.reduction = self.p.label(self.body, "", 192, 250, 280, 30, 12, color=MUTED, anchor="e")
+        self.meter()
+        self.separator(290)
         self.choice("Playback buffer", "buffer_mode", ["Standard", "Adaptive", "Low latency"], 297)
         self.label("Sender timing takes priority for synchronized playback.", 335, 12)
         self.toggle("Try WASAPI exclusive on next connection", "exclusive", 369)
@@ -388,26 +407,73 @@ class Preferences:
                 fill=p.color(ACCENT),
             )
 
+        def change(value):
+            draw(value)
+            self.adjust(None, save=False)
+
+        def press(event):
+            rail.focus_set()
+            change((54 - event.y / p.scale) / 3.5)
+
         draw(level.get())
+        rail.bind("<Double-Button-1>", lambda _: change(0))
         for event in ("<Button-1>", "<B1-Motion>"):
-            rail.bind(event, lambda ev: draw((54 - ev.y / p.scale) / 3.5))
+            rail.bind(event, press)
         for key, delta in (("<Up>", 1), ("<Down>", -1)):
-            rail.bind(key, lambda _, d=delta: draw(level.get() + d))
+            rail.bind(key, lambda _, d=delta: change(level.get() + d))
         rail.bind("<ButtonRelease-1>", self.adjust)
         rail.bind("<KeyRelease>", self.adjust)
 
-    def adjust(self, _event):
+    def adjust(self, _event, save=True):
         levels = [g.get() for g in self.gains]
         if levels != self.cfg.eq_db:
             self.cfg.eq_db = levels
+            self.cfg.eq_bypass = False
+            self.preset.configure(text=preset_name(levels) + "   ▾")
+            self.compare.configure(text="Bypass EQ")
+            self.p.refresh_eq()
+            self.meter()
+            # Coalesce pointer motion without delaying the final setting.
+            if getattr(self, "_drag", None) is None:
+                self._drag = self.win.after(22, self.preview)
+        if save:
+            self.preview()
             self.cfg.save()
-            preset = next((name for name, v in PRESETS.items() if v == levels), "Custom")
-            self.preset.configure(text=preset + "   ▾")
 
-            async def configure():
-                self.engine.player.configure(self.cfg)
+    def preview(self):
+        if getattr(self, "_drag", None) is not None:
+            self.win.after_cancel(self._drag)
+            self._drag = None
 
-            self.app._submit(configure(), lambda done: done.result())
+        async def configure():
+            self.engine.player.configure(self.cfg)
+
+        self.app._submit(configure(), lambda done: done.result())
+
+    def bypass(self):
+        self.set("eq_bypass", not self.cfg.eq_bypass)
+
+    def select_preset(self, name):
+        self.cfg.eq_bypass = False
+        if name == "Flat":
+            self.cfg.eq_preamp_db = 0
+        self.set("eq_db", list(PRESETS[name]))
+
+    def set_preamp(self, label):
+        self.cfg.eq_bypass = False
+        self.set("eq_preamp_db", int(label.split()[0]))
+
+    def meter(self):
+        amount = self.engine.player.stats()["peak_reduction_db"]
+        self.reduction.configure(
+            text=(
+                "EQ and preamp bypassed"
+                if self.cfg.eq_bypass
+                else f"Peak protection   −{amount:.1f} dB"
+                if amount > 0
+                else "±12 dB   ·   Double-click a band to reset"
+            )
+        )
 
     def build_rooms(self):
         self.label("Select both PCs in AirPlay. Use one Reference and one Follow.", 56, 13)
@@ -652,7 +718,9 @@ class Preferences:
 
     def live(self):
         self.win.after(150, self.live)
-        if self.tab == "About":
+        if self.tab == "Sound":
+            self.meter()
+        elif self.tab == "About":
             self.version_text.configure(text=self.app.update_status)
         elif self.tab == "Rooms":
             link = self.engine.server.rooms

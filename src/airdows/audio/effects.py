@@ -1,48 +1,189 @@
-"""Producer-side stereo EQ. Flat bypasses processing entirely."""
+"""Stereo EQ and sample-peak protection for the output stream."""
 
 import numpy as np
 
 BANDS = (31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 PRESETS = {
     "Flat": [0] * 10,
-    "Bass Boost": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
-    "Acoustic": [2, 2, 1, 0, -1, 1, 2, 3, 2, 1],
-    "Cinema": [5, 4, 2, 0, -1, 1, 3, 2, 2, 1],
-    "Vocal": [-4, -3, -2, 0, 2, 3, 4, 3, 1, 0],
+    "Laptop": [-4, -1, 4, 3, -2, 0, 2, 3, 1, 0],
+    "Bass Boost": [7, 8, 6, 3, 0, -1, 0, 0, 0, 0],
+    "Acoustic": [1, 2, 3, 0, -2, 1, 3, 2, 4, 2],
+    "Cinema": [6, 5, 3, 0, -3, 1, 4, 3, 1, 2],
+    "Vocal": [-6, -5, -3, -1, 1, 3, 5, 3, 0, -2],
+    "Treble Boost": [0, 0, 0, -1, -1, 0, 1, 3, 5, 4],
 }
 
 
+def preset_name(levels):
+    return next((name for name, values in PRESETS.items() if values == levels), "Custom")
+
+
+def _fft_size(rate):
+    return 4096 if rate <= 48000 else 8192
+
+
+def design_filter(rate, levels):
+    """Design a minimum-phase FIR away from the device callback.
+
+    Smooth transitions in log frequency have zero slope at each band's center.
+    Keep the requested dB response. Peak protection follows the volume controls.
+    """
+    if not any(levels):
+        return None
+    size = _fft_size(rate)
+    hz = np.fft.rfftfreq(size * 4, 1 / rate)
+    position = np.interp(np.log2(hz.clip(min=1)), np.log2(BANDS), np.arange(len(BANDS)))
+    band = position.astype(int).clip(max=len(BANDS) - 2)
+    mix = 0.5 - 0.5 * np.cos(np.pi * (position - band))
+    db = np.asarray(levels, dtype=float)
+    response = db[band] + (db[band + 1] - db[band]) * mix
+    cep = np.fft.irfft(response * (np.log(10) / 20))
+    half = len(cep) // 2
+    cep[1:half] *= 2
+    cep[half + 1 :] = 0
+    taps = np.fft.irfft(np.exp(np.fft.rfft(cep)))[: 3 * size // 4 + 1]
+    taps[-512:] *= np.hanning(1024)[512:]
+    return np.fft.rfft(taps, n=size)[:, None]
+
+
 class Equalizer:
-    """Minimum-phase FIR via real cepstrum and overlap-save convolution."""
+    """Overlap-save stereo FIR with shared input history across changes."""
 
     def __init__(self, rate, levels):
-        self.history = np.zeros((2048, 2), dtype=np.float32)
-        self.filter = None
-        if not any(levels):
-            return
-        hz = np.fft.rfftfreq(8192, 1 / rate)
-        gains = np.interp(np.log2(hz.clip(min=1)), np.log2(BANDS), levels)
-        # Reserve headroom for boosts. No automatic loudness increase.
-        cep = np.fft.irfft((gains - max(0, max(levels))) * (np.log(10) / 20))
-        cep[1:4096] *= 2
-        cep[4097:] = 0
-        taps = np.fft.irfft(np.exp(np.fft.rfft(cep)))[:2049]
-        taps[-512:] *= np.hanning(1024)[512:]
-        self.filter = np.fft.rfft(taps, n=4096)[:, None]
+        self.rate = rate
+        size = _fft_size(rate)
+        self.history = np.zeros((3 * size // 4, 2), np.float32)
+        self._block = np.empty((size, 2), np.float32)
+        self.filter = design_filter(rate, levels)
+        self._old = None
+        self._length = max(2, round(0.025 * rate))
+        self._fade = np.linspace(0, 1, self._length, dtype=np.float32)[:, None]
+        self._step = self._length
 
-    def process(self, frames):
-        if self.filter is None:
+    def reset(self):
+        self.history.fill(0)
+        self._old = None
+        self._step = self._length
+
+    def change(self, response, playing):
+        if playing:
+            if self._step < self._length:
+                # Continue a fast slider drag from its current audible blend.
+                mix = float(self._fade[max(0, self._step - 1), 0])
+                a = 1.0 if self._old is None else self._old
+                b = 1.0 if self.filter is None else self.filter
+                self._old = (1 - mix) * a + mix * b
+            else:
+                self._old = self.filter
+            self._step = 0
+        else:
+            self.reset()
+        self.filter = response
+
+    def process(self, frames, advance=None):
+        """Return **unlimited** floats. Preview frames must not enter filter history."""
+        count = len(frames) if advance is None else advance
+        overlap = len(self.history)
+        capacity = len(self._block) - overlap
+        if self.filter is None and self._step >= self._length and count >= overlap:
+            self.history[:] = frames[count - overlap : count]
             return frames
-        result = np.empty_like(frames)
-        for pos in range(0, len(frames), 2048):
-            chunk = frames[pos : pos + 2048]
-            block = np.concatenate((self.history, chunk))
-            self.history[:] = block[-2048:]
-            audio = np.fft.rfft(block, n=4096, axis=0)
-            result[pos : pos + len(chunk)] = np.fft.irfft(audio * self.filter, axis=0)[
-                2048 : 2048 + len(chunk)
-            ]
-        return np.clip(result, -1, 1, out=result)
+        if len(frames) > capacity:
+            # Split large offline buffers, keeping all preview in the final block.
+            parts = []
+            pos = 0
+            while len(frames) - pos > capacity:
+                n = min(count - pos, capacity)
+                if n <= 0:
+                    raise ValueError("Preview too long")
+                parts.append(self.process(frames[pos : pos + n]))
+                pos += n
+            parts.append(self.process(frames[pos:], count - pos))
+            return np.concatenate(parts)
+        if not len(frames):
+            return frames
+        block = self._block
+        block[:overlap] = self.history
+        block[overlap : overlap + len(frames)] = frames
+        self.history[:] = block[count : count + overlap]
+        fading = self._step < self._length
+        if self.filter is None and not fading:
+            return frames
+        block[overlap + len(frames) :] = 0
+        fft = np.fft.rfft(block, axis=0)
+
+        def render(response):
+            if response is None:
+                return frames.copy()
+            return np.fft.irfft(fft * response, axis=0)[overlap : overlap + len(frames)].astype(
+                np.float32
+            )
+
+        result = render(self.filter)
+        if fading:
+            n = min(len(result), self._length - self._step)
+            old = render(self._old)[:n]
+            result[:n] = old + (result[:n] - old) * self._fade[self._step : self._step + n]
+            self._step += count
+            if self._step >= self._length:
+                self._old = None
+        return result
+
+
+class PeakGuard:
+    """Linked stereo gain with 4 ms of queued lookahead and gradual recovery.
+
+    The preview comes from already decoded samples, so there is no added
+    playback delay. The last block is still protected without a preview.
+    """
+
+    def __init__(self, rate):
+        self.lookahead = max(1, min(1024, round(0.004 * rate)))
+        self._release = 1 / (0.35 * rate)
+        self._hold_frames = round(0.040 * rate)
+        self._index = np.arange(2048, dtype=np.float64)
+        self.reset()
+
+    def reset(self):
+        self.gain = 1.0
+        self._hold = 0
+
+    def apply(self, output, future):
+        """Apply only the attenuation required by current or upcoming peaks."""
+        if not len(output):
+            return
+        if len(output) > 1024:
+            for i in range(0, len(output), 1024):
+                part = output[i : i + 1024]
+                preview = output[i + len(part) : i + len(part) + self.lookahead]
+                self.apply(part, preview if len(preview) else future)
+            return
+        peak = np.maximum(np.abs(output[:, 0]), np.abs(output[:, 1]))
+        if len(future):
+            peak = np.concatenate((peak, np.maximum(np.abs(future[:, 0]), np.abs(future[:, 1]))))
+        if self.gain == 1.0 and peak.max() <= 1:
+            return
+        # Backward envelope bounds the attack slope. Each sample's own
+        # constraint is included even when a stream ends unexpectedly.
+        index = self._index[: len(peak)]
+        limit = 1 / np.maximum(peak.astype(float), 1.0)
+        ramp = index / self.lookahead
+        envelope = np.minimum.accumulate((limit + ramp)[::-1])[::-1] - ramp
+        envelope = envelope[: len(output)]
+        # Hold through a sustained tone to avoid gain modulation at its pitch.
+        if peak.max() > 1 and envelope.min() <= self.gain + 1e-5:
+            self._hold = self._hold_frames
+        if self._hold:
+            self._hold = max(0, self._hold - len(output))
+            gains = np.minimum.accumulate(np.minimum(self.gain, envelope))
+        else:
+            gains = np.minimum(
+                np.minimum.accumulate(envelope), self.gain + (index[: len(output)] + 1) * self._release
+            )
+        self.gain = 1.0 if gains[-1] > 1 - 1e-12 else float(gains[-1])
+        output *= gains[:, None]
+        # Float32 rounding only. Scaling is shared by both channels.
+        np.clip(output, -1.0, 1.0, out=output)
 
 
 def spectrum(samples, rate):

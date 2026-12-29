@@ -9,7 +9,7 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.8.0
+## Airdows 0.8.1
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
@@ -17,16 +17,26 @@ These screenshots use sample data. Open Settings with the sliders button or pres
 
 ### More settings
 
-Open **Settings → More settings** or right-click the tray icon. For a floating player, use the window icon beside Settings, then choose **Pin** to keep it on top.
+Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-click the tray icon. For a floating player, use the window icon beside Settings, then choose **Pin** to keep it on top. The compact player has its own **EQ** shortcut.
 
 | Page | What you can do |
 | --- | --- |
-| Sound | Drag ten EQ bands or choose a preset. Flat bypasses EQ. Boosting a band reserves headroom and can lower overall loudness. Adaptive adds buffering after underruns. Low latency reduces local prebuffering to 55 ms when the sender supplies no usable clock. |
+| Sound | Adjust the ten-band equalizer, choose a preset or compare with EQ bypassed. Adaptive adds buffering after underruns. Low latency reduces local prebuffering to 55 ms when the sender supplies no usable clock. |
 | Rooms | Save profiles with your output, level, extra delay, stereo channel and clock role. See [two-PC setup](#using-two-pcs). |
 | Player | Choose a theme and speaker icon, favourite outputs or enable track notifications. Headphone following recognizes common headphone names when Windows changes its default output. Some newly attached devices require reopening Airdows. |
 | Access | Approve playback, require a PIN with compatible senders, trust Windows networks, stop receiving on lock or disconnect a sender. Private listening hides tracks from Windows media controls, tray labels and new notifications. |
 | Live | See output mode, resampling, buffer depth, driver latency, underruns, clock error, UDP sequence gaps and reference round trip. Enable the spectrum or export a JSON report without track or device names. |
 | About | Check GitHub manually or at startup, open the author's [GitHub profile](https://github.com/Nagarjun04) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
+
+### Tuning the sound
+
+Start at a comfortable volume. Choose **Laptop** for more emphasis around 125–250 Hz and clearer vocals, or try **Bass Boost** with headphones or larger speakers. **Bypass EQ** lets you compare the original sound without losing your curve. **Flat** resets all bands and preamp gain to zero. Double-click a band to reset it or use the up and down arrow keys for 1 dB adjustments.
+
+EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
+
+The [signal tests](tests/test_output_sound.py) measure the delivered frequency response, stereo balance, clipping protection and rate conversion with synthetic audio. EQ changes the tonal balance. It cannot restore information lost in an AAC stream.
+
+### Playback options
 
 The timeline requires sender duration information. Experimental seek is enabled when a compatible remote explicitly offers it. Click the bar or use arrow keys to skip ten seconds. If it does not respond, seek on the phone.
 
@@ -131,7 +141,7 @@ If you hear an echo, open **Sync offset** on the PC you hear **first**. Increase
 
 ### Using two PCs
 
-For a stereo pair, choose **Left** on one PC and **Right** on the other under **More settings → Rooms**. Each PC plays its assigned channel through both of its output channels. Select **Stereo** on both for whole-room playback.
+For a stereo pair, choose **Left** on one PC and **Right** on the other under **EQ & more settings → Rooms**. Each PC plays its assigned channel through both of its output channels. Select **Stereo** on both for whole-room playback.
 
 **Independent** is the default. For experimental alignment on a trusted private subnet, choose **Reference** on one PC and **Follow** on the other. Enter the reference IP shown on the first PC. Use the same control port on both. Select both speakers on the iPhone. Airdows cannot create the group for the sender. Follow monitors network round trip and tracks the reference's estimated presentation offset while both PCs share a PTP clock. The adjustment is bounded to −10 through +250 ms. It cannot measure acoustic delay. Start with zero extra delay on the reference and adjust the follower if needed. Return to Independent for separate manual offsets.
 

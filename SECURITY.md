@@ -11,9 +11,9 @@ Use [GitHub's private reporting form](https://github.com/Nagarjun04/Airdows/secu
 - The Safari connectivity check is a plain HTTP reachability test on the control port. A successful check says nothing about who is allowed to play audio.
 - The optional firewall action requests elevation. It creates or replaces the `Airdows-TCP` and `Airdows-UDP` rules for the local subnet on the Windows Private profile. The standalone build scopes the rules to its executable. When running from Python, the rules can apply to other programs using the same interpreter. See [the exact rule definitions](src/airdows/windows/firewall.py).
 
-## Optional controls in 0.8.0
+## Optional controls
 
-Open **Settings → More settings → Access**. Admission changes disconnect active senders.
+Open **EQ & more settings → Access**. Admission changes disconnect active senders.
 
 - **Ask before playback** holds new playback setup for approval. Requests expire after 18 seconds. The address is for recognition only. **Trust device** appears only after a PIN-protected session verifies a paired controller key. Some senders only support one-time approval. Changing PIN settings clears pairings. Classic Lossless is unavailable with PIN protection.
 - **Trust current network** saves a fingerprint of the active Windows network profile. Enable **Receive only on trusted networks** to enforce the list. Unknown profiles are blocked. Network or lock changes can take several seconds to detect. Keep Windows Firewall enabled and use trusted networks. Control socket binding is unchanged.
