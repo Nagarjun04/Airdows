@@ -9,9 +9,9 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.8.2
+## Airdows 0.8.3
 
-This audio update expands stereo ALAC playback, handles longer buffered frames and smooths clock corrections across Windows audio callbacks. For a neutral comparison, use **Flat** or **Bypass EQ**, select **Stereo**, then try **Prefer Lossless** before reconnecting. Check **Input** to see what arrived.
+For AirPlay streams that sound quieter than direct Windows playback, open **EQ & more settings → Sound**. Check the Airdows mixer level and try **Quiet audio boost**. This release includes the expanded ALAC support, native PCM output and smoother clock corrections from 0.8.2.
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
@@ -36,7 +36,15 @@ Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-cl
 
 Start at a comfortable volume. Choose **Laptop** for more emphasis around 125–250 Hz and clearer vocals, or try **Bass Boost** with headphones or larger speakers. **Bypass EQ** lets you compare the original sound without losing your curve. **Flat** resets all bands and preamp gain to zero. Double-click a band to reset it or use the up and down arrow keys for 1 dB adjustments.
 
-EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. It also estimates peaks between samples at four times the playback rate for AAC, Opus, resampled audio and EQ. Flat native-rate lossless playback bypasses that extra processing. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
+### When streaming sounds quieter than Windows
+
+1. During shared playback, open **EQ & more settings → Sound**. The mixer button shows the Windows per-app level for the active Airdows session when available. Open it to compare Airdows with your Windows player on the same output. Check **Rooms → Speaker level** for any additional attenuation.
+2. If the incoming music is still quiet, start at a low listening volume and choose **Quiet audio boost → +3 dB**. Try **+6 dB** if needed. The setting also offers +9 and +12 dB. Gain rises gradually, and peak protection can reduce it on loud passages.
+3. Choose **Off** for the original level. Boost is off by default, is saved separately and works with EQ bypassed. It changes only Airdows playback. It does not change the Windows mixer, raise the received bitrate or recover lost source detail.
+
+### Peak protection
+
+EQ changes crossfade over 25 ms at playback, including for audio that is already buffered. A stereo peak limiter uses up to 4 ms of queued audio to prevent digital sample overload after EQ and app volume. With Quiet audio boost enabled, peak protection runs before the speaker and phone volume controls so their attenuation is preserved. It also estimates peaks between samples at four times the playback rate for AAC, Opus, resampled audio and EQ. Flat native-rate lossless playback with boost off bypasses that extra processing. When it engages, Sound shows the gain reduction. If it engages frequently, lower **Preamp** or reduce the boosts. Preamp and EQ affect only Airdows. Older curves keep their saved values and may appear as Custom.
 
 The [signal tests](tests/test_output_sound.py) measure the delivered frequency response, stereo balance, clipping protection and rate conversion with synthetic audio. EQ changes the tonal balance. It cannot restore information lost in an AAC stream.
 

@@ -6,10 +6,13 @@ import av
 import numpy as np
 import pytest
 
+from airdows.app import AirdowsEngine
 from airdows.audio.decoder import AudioDecoder
 from airdows.audio.native import IntegerOutput
 from airdows.audio.player import AudioPlayer
 from airdows.audio.quality import PayloadMeter
+from airdows.config import AirdowsConfig
+from airdows.protocol.rtp import AudioPacket
 from airdows.protocol.session import (
     STREAM_TYPE_BUFFERED,
     AudioCodec,
@@ -17,6 +20,7 @@ from airdows.protocol.session import (
     buffered_format,
 )
 from airdows.windows.panel import quality_lines
+from airdows.windows.volume import VolumeLink
 
 
 def _player(rate):
@@ -98,6 +102,38 @@ def test_native_aac_preserves_decoder_output_and_channel_separation():
     np.testing.assert_array_equal(output, expected)
     assert player.guard.gain == 1.0
     assert player.playing_quality.input_kbps is not None
+
+
+def test_quiet_aac_playback_with_linked_phone_does_not_apply_volume_twice():
+    # Wired shared output at 44% Windows volume. Its shared mixer applies
+    # the attenuation downstream, so Airdows should never apply it again.
+    endpoint = Mock()
+    endpoint.GetMasterVolumeLevelScalar.return_value = 0.44
+    endpoint.GetMute.return_value = False
+    config = AirdowsConfig(eq_bypass=True, boost_db=6, link_windows_volume=True)
+    engine = AirdowsEngine(config, volume_link=VolumeLink(lambda _: endpoint))
+    rate = 48000
+    cfg = AudioStreamConfig(AudioCodec.AAC_LC, sample_rate=rate, stream_type=STREAM_TYPE_BUFFERED)
+    player = engine.player
+    player._sample_rate = rate
+    player._reset_output()
+    t = np.arange(64 * 1024) / rate
+    samples = np.array([0.06 * np.sin(2 * np.pi * f * t) for f in (123, 5417)], np.float32)
+    direct = AudioDecoder(cfg, rate)
+    expected = []
+    with patch.object(player, "start", return_value=rate):
+        engine._on_session_start("Local test", cfg)
+        for seq, data in enumerate(_encode("aac", rate, "fltp", samples)):
+            packet = AudioPacket(96, False, seq, seq * 1024, 0x17000000, data)
+            engine._on_audio_packet(packet, cfg)
+            expected.append(direct.decode(data))
+        engine._on_volume(engine.read_volume())
+        result = np.concatenate([_render(player) for _ in range(120)])
+        reference = np.concatenate(expected)[: len(result)]
+        np.testing.assert_allclose(result[25000:], reference[25000:] * 10**0.3, atol=1e-7)
+        assert player.guard.gain == 1.0 and player.underruns == 0
+        endpoint.SetMasterVolumeLevelScalar.assert_not_called()
+        engine._on_session_end()
 
 
 def test_loud_decoded_audio_protects_peaks_between_samples_without_changing_stereo():

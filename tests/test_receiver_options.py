@@ -445,6 +445,13 @@ def _exercise_player(tmp_path):
             tools.compare.invoke()
             assert cfg.eq_bypass and not any(app.engine.player.levels)
             assert cfg.eq_db == PRESETS["Laptop"]
+            tools.set("boost_db", 6)
+            assert cfg.eq_bypass and app.engine.player.boost_db == 6
+            assert "+6 dB" in tools.boost["text"] and "Boost" in panel.eq_value["text"]
+            with patch("os.startfile", create=True) as open_mixer:
+                tools.mixer.invoke()
+                open_mixer.assert_called_once_with("ms-settings:apps-volume")
+            tools.set("boost_db", 0)
             tools.compare.invoke()
             assert not cfg.eq_bypass and app.engine.player.levels == tuple(PRESETS["Laptop"])
             tools.set_preamp("-3 dB")

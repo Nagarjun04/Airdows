@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -19,6 +20,7 @@ from ..updates import PROFILE, RELEASES, SUPPORT
 from .access import network_id
 from .artwork import ACCENT, INK, MUTED, PAPER, RULE, WHITE, rounded
 from .miniplayer import _fit, decode_cover, record_icon, transport_icon
+from .volume import app_mixer_level
 
 ROOM_KEYS = (
     "output_device",
@@ -261,6 +263,7 @@ class Preferences:
             "eq_db",
             "eq_preamp_db",
             "eq_bypass",
+            "boost_db",
             "master_volume",
             "exclusive",
             "channel",
@@ -310,7 +313,39 @@ class Preferences:
         if v is not None:
             self.set(key, v / scale if scale != 1 else v)
 
+    def open_mixer(self):
+        try:
+            os.startfile("ms-settings:apps-volume")
+        except OSError:
+            messagebox.showinfo(
+                "Airdows", "Open Volume mixer in Windows Sound settings.", parent=self.win
+            )
+
+    def update_mixer(self):
+        if self.engine.status.state == PlaybackState.IDLE or self.engine.player.exclusive_active:
+            self.mixer.configure(text="Windows volume mixer  ↗")
+            return
+        if getattr(self, "_reading", False):
+            return
+
+        async def read():
+            name = self.engine.player.active_output_name()
+            return await asyncio.to_thread(app_mixer_level, name)
+
+        def done(future):
+            self._reading = False
+            if not self.win.winfo_exists() or self.tab != "Sound":
+                return
+            level = None if future.cancelled() or future.exception() else future.result()
+            text = f"Airdows mixer  {level}  ↗" if level else "Windows volume mixer  ↗"
+            self.mixer.configure(text=text)
+
+        self._reading = True
+        self.app._submit(read(), done)
+
     def build_sound(self):
+        self.mixer = self.action("Windows volume mixer  ↗", self.open_mixer, 247, 16, 230)
+        self._mixer_tick = 0
         self.label("Equalizer", 66, 15, True, INK, w=100)
         self.compare = self.action(
             "Enable EQ" if self.cfg.eq_bypass else "Bypass EQ",
@@ -350,10 +385,19 @@ class Preferences:
         self.reduction = self.p.label(self.body, "", 192, 250, 280, 30, 12, color=MUTED, anchor="e")
         self.meter()
         self.separator(290)
-        self.choice("Playback buffer", "buffer_mode", ["Standard", "Adaptive", "Low latency"], 297)
-        self.label("Sender timing takes priority for synchronized playback.", 335, 12)
-        self.toggle("Try WASAPI exclusive on next connection", "exclusive", 369)
-        self.label("Falls back to shared mode. Exclusive uses app volume.", 403, 12)
+        self.label("Quiet audio boost", 298, 14, True, INK, w=236)
+        boosts = {"Off": 0, "+3 dB": 3, "+6 dB": 6, "+9 dB": 9, "+12 dB": 12}
+        self.boost = self.menu(
+            f"+{self.cfg.boost_db} dB" if self.cfg.boost_db else "Off",
+            boosts,
+            lambda label: self.set("boost_db", boosts[label]),
+            279,
+            296,
+            198,
+        )
+        self.label("Start low with headphones. Boost works with EQ bypassed.", 329, 12)
+        self.choice("Playback buffer", "buffer_mode", ["Standard", "Adaptive", "Low latency"], 360)
+        self.toggle("WASAPI exclusive on reconnect · app volume", "exclusive", 402)
         self.label("Phone volume limit", 447, 14, True, INK, w=225)
         self.action(
             f"{self.cfg.volume_limit}%   ›",
@@ -467,10 +511,10 @@ class Preferences:
         amount = self.engine.player.stats()["peak_reduction_db"]
         self.reduction.configure(
             text=(
-                "EQ and preamp bypassed"
-                if self.cfg.eq_bypass
-                else f"Peak protection   −{amount:.1f} dB"
+                f"Peak protection   −{amount:.1f} dB"
                 if amount > 0
+                else "EQ and preamp bypassed"
+                if self.cfg.eq_bypass
                 else "±12 dB   ·   Double-click a band to reset"
             )
         )
@@ -720,6 +764,9 @@ class Preferences:
         self.win.after(150, self.live)
         if self.tab == "Sound":
             self.meter()
+            if not self._mixer_tick:
+                self.update_mixer()
+            self._mixer_tick = (self._mixer_tick + 1) % 12
         elif self.tab == "About":
             self.version_text.configure(text=self.app.update_status)
         elif self.tab == "Rooms":

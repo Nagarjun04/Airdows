@@ -143,6 +143,37 @@ _INTERPOLATION = _interpolation_kernel()
 _INTERPOLATION_BOUND = np.abs(_INTERPOLATION).sum(axis=1).max()
 
 
+class PlaybackBoost:
+    """Optional stereo gain independent of the EQ curve and phone level."""
+
+    def __init__(self, rate):
+        # Raise gain at 12 dB/s. Reducing it is 8x faster. Preview gains
+        # follow the same ramp but only rendered frames advance the cursor.
+        self._step = round(rate / 12)
+        self._curve = np.power(10.0, np.arange(12 * self._step + 1) / (20 * self._step)).astype(
+            np.float32
+        )
+        self._indices = np.arange(2048)
+        self.position = 0
+
+    def apply(self, signal, count, db):
+        target = self._step * db
+        if self.position == target:
+            if not target:
+                return False
+            signal *= self._curve[target]
+            return True
+        speed = 1 if target > self.position else -8
+        low, high = sorted((self.position, target))
+        indices = (
+            self._indices[: len(signal)] if len(signal) <= len(self._indices) else np.arange(len(signal))
+        )
+        ramp = np.clip(self.position + speed * indices, low, high)
+        signal *= self._curve[ramp, None]
+        self.position = max(low, min(high, self.position + count * speed))
+        return True
+
+
 class PeakGuard:
     """Linked stereo gain with 4 ms of queued lookahead and gradual recovery.
 

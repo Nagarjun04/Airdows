@@ -17,7 +17,7 @@ from ..protocol.session import AudioCodec
 from ..protocol.timing import PlaybackClock, PtpClockService
 from .drift import BLOCK_SIZE as _BLOCK_SIZE
 from .drift import ClockSlew
-from .effects import Equalizer, PeakGuard, design_filter
+from .effects import Equalizer, PeakGuard, PlaybackBoost, design_filter
 from .native import IntegerOutput
 from .quality import AudioQuality
 
@@ -177,6 +177,7 @@ class AudioPlayer:
         self._paused = False
 
         self.levels = (0,) * 10
+        self.boost_db = 0
         self._reset_output()
         self.mode = "Standard"
         self.channel = "Stereo"
@@ -193,6 +194,7 @@ class AudioPlayer:
     def _reset_output(self):
         self.eq = Equalizer(self._sample_rate, self.levels)
         self.guard = PeakGuard(self._sample_rate)
+        self.boost = PlaybackBoost(self._sample_rate)
         self._scratch = np.empty((_BLOCK_SIZE + self.guard.lookahead, 2), np.float32)
         self._edge = np.linspace(0, 1, max(2, round(self._sample_rate * 0.003)), dtype=np.float32)[
             :, None
@@ -210,6 +212,7 @@ class AudioPlayer:
             with self._lock:
                 self.levels = levels
                 self.eq.change(response, self._started and not self._prebuffering)
+        self.boost_db = config.boost_db
         self.exclusive = config.exclusive
         self.mode = config.buffer_mode
         self.channel = config.channel
@@ -405,6 +408,7 @@ class AudioPlayer:
             self.peer_ms = self.timeline = self.peer_timeline = 0
             self.eq.reset()
             self.guard.reset()
+            self.boost.position = 0
             self._slew.reset()
             self._outlier = 0
             self._recover = False
@@ -510,9 +514,16 @@ class AudioPlayer:
             signal[:, 1] = signal[:, 0]
         elif self.channel == "Right":
             signal[:, 0] = signal[:, 1]
+        boosted = self.boost.apply(signal, n, self.boost_db)
         target[:] = signal[:n]
-        self._apply_gain(target)
         future = signal[n:]
+        if boosted:
+            # Constrain boosted audio *before* the listener's volume. A
+            # boost must never defeat mute, a phone cap or speaker level.
+            self.guard.apply(target, future, intersample=True)
+            self._apply_gain(target)
+            return
+        self._apply_gain(target)
         future *= self.master_volume * self._airplay_gain
         # Keep untouched native-rate lossless PCM transparent. Protect decoded
         # lossy audio, converted rates and EQ boosts against peaks between

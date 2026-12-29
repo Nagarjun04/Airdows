@@ -125,6 +125,8 @@ class ReceiverPanel(Controls):
     def refresh_eq(self):
         cfg = self.app.config
         name = "Bypassed" if cfg.eq_bypass else preset_name(cfg.eq_db)
+        if cfg.boost_db:
+            name = f"Boost +{cfg.boost_db} dB"
         for value in (self.eq_value, self.settings_eq_value):
             value.configure(text=name + "   ›")
 

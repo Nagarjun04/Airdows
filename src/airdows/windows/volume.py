@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 
 log = logging.getLogger("airdows.windows.volume")
 
@@ -19,6 +20,45 @@ def scalar_to_airplay(level: float) -> float:
     if not math.isfinite(level):
         raise ValueError("Invalid volume")
     return -144.0 if level <= 0 else (min(1.0, level) - 1.0) * 30.0
+
+
+def _session_level(sessions, pid):
+    """Read only this process's active session, never another app's volume."""
+    for session in sessions:
+        if session.ProcessId == pid and session.State == 1:
+            volume = session.SimpleAudioVolume
+            return "Muted" if volume.GetMute() else f"{volume.GetMasterVolume():.0%}"
+    return None
+
+
+def app_mixer_level(name):
+    """Look up the per-app slider for the actual output on a background worker."""
+    try:
+        import comtypes
+        from pycaw.pycaw import AudioSession, AudioUtilities, IAudioSessionControl2
+
+        comtypes.CoInitialize()
+        try:
+            matches = [
+                d
+                for d in AudioUtilities.GetAllDevices(data_flow=0, device_state=1)
+                if d.FriendlyName == name
+            ]
+            if len(matches) != 1:
+                return None
+            entries = matches[0].AudioSessionManager.GetSessionEnumerator()
+            return _session_level(
+                (
+                    AudioSession(entries.GetSession(i).QueryInterface(IAudioSessionControl2))
+                    for i in range(entries.GetCount())
+                ),
+                os.getpid(),
+            )
+        finally:
+            comtypes.CoUninitialize()
+    except Exception:
+        log.debug("App mixer reading unavailable", exc_info=True)
+        return None
 
 
 def windows_volume():

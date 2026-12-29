@@ -74,6 +74,7 @@ class AirdowsConfig:
     quality_mode: QualityMode = QualityMode.AUTOMATIC
     eq_db: list[int] = field(default_factory=lambda: [0] * 10)
     eq_bypass: bool = False
+    boost_db: int = 0
     eq_preamp_db: int = 0
     exclusive: bool = False
     buffer_mode: str = "Standard"
@@ -126,6 +127,8 @@ class AirdowsConfig:
             if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
                 setattr(self, key, [])
         self.eq_preamp_db = max(-12, min(0, int(self.eq_preamp_db)))
+        if type(self.boost_db) is not int or self.boost_db not in (0, 3, 6, 9, 12):
+            self.boost_db = 0
         self.volume_limit = max(0, min(100, int(self.volume_limit)))
         if self.channel not in ("Stereo", "Left", "Right"):
             self.channel = "Stereo"
