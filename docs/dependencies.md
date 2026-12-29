@@ -18,10 +18,10 @@ For the exact versions, see the [Windows build constraints](../packaging/constra
 
 ## Windows installer
 
-The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.1/AirdowsSetup.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
+The [Windows x64 download](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.2/AirdowsSetup.exe) includes CPython, Tk, the standard x64 PortAudio runtime, and FFmpeg 9.1 shared libraries built for audio. The build uses FFmpeg under LGPL-2.1-or-later. The FFmpeg, Zeroconf and pystray sources are included with the build scripts in the release.
 
-- [Notices and license texts](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.1/THIRD-PARTY-NOTICES.txt)
-- [Corresponding build sources](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.1/Airdows-0.9.1-build-sources.zip)
+- [Notices and license texts](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.2/THIRD-PARTY-NOTICES.txt)
+- [Corresponding build sources](https://github.com/Nagarjun04/Airdows/releases/download/v0.9.2/Airdows-0.9.2-build-sources.zip)
 - [Rebuild or replace a library](../packaging/README.md)
 
 Developer builds can include a different set of binaries. Check the notices and sources against the actual packages before redistributing a custom build.
