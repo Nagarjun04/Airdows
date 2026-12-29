@@ -56,10 +56,23 @@ if (typeof viewer.showModal === "function") {
 }
 
 if (typeof dialog.showModal === "function") {
+  const files = [...dialog.querySelectorAll(".file-choice button")];
+  const hash = dialog.querySelector(".hash");
+  const setupHash = hash.textContent;
+  const setupCommand = command.textContent;
+  function chooseFile(index) {
+    files.forEach((button, i) => button.setAttribute("aria-pressed", String(index === i)));
+    command.textContent = index ? setupCommand.replace("AirdowsSetup.exe", "Airdows.exe") : setupCommand;
+    hash.textContent = index ? files[1].dataset.digest : setupHash;
+    copy.textContent = "Copy";
+    notice.textContent = "";
+  }
+  files.forEach((button, i) => button.addEventListener("click", () => chooseFile(i)));
   verify.setAttribute("aria-haspopup", "dialog");
   verify.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    chooseFile(0);
     dialog.showModal();
   });
   dialog.addEventListener("click", closeOnBackdrop);
