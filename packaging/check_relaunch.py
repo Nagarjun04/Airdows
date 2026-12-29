@@ -18,6 +18,8 @@ user = ctypes.WinDLL("user32")
 user.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
 user.FindWindowW.restype = wintypes.HWND
 user.IsWindowVisible.argtypes = (wintypes.HWND,)
+user.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+user.IsZoomed.argtypes = (wintypes.HWND,)
 user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
 
@@ -60,6 +62,9 @@ def exercise(app, folder):
                 lambda: log.exists() and "Airdows listening" in log.read_text("utf-8"),
                 "Background receiver did not start",
             )
+            persisted = json.loads((config / "config.json").read_text(encoding="utf-8"))
+            assert persisted["identity_seed_hex"].startswith("dpapi-v1:")
+            assert "pin_code" not in persisted and "credentials" not in persisted
             lines = log.read_text("utf-8").splitlines()
             port = next(
                 int(line.rsplit("Airdows listening on port ", 1)[1])
@@ -70,6 +75,11 @@ def exercise(app, folder):
                 check_connection(conn, 1)
                 subprocess.run([app], check=True, env=env, timeout=35)
                 hwnd = wait_until(lambda: panel() if user.IsWindowVisible(panel()) else None, "No panel")
+                style = user.GetWindowLongW(hwnd, -16)
+                assert style & 0x20000 and not style & 0x10000, "Expected minimize only"
+                assert user.PostMessageW(hwnd, 0x112, 0xF030, 0)
+                time.sleep(0.3)
+                assert not user.IsZoomed(hwnd)
                 check_connection(conn, 2)
                 assert user.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE hides to tray
                 wait_until(lambda: not user.IsWindowVisible(hwnd), "Panel stayed open")
@@ -78,6 +88,7 @@ def exercise(app, folder):
                 subprocess.run([app], check=True, env=env, timeout=35)
                 wait_until(lambda: user.IsWindowVisible(hwnd), "Original window did not return")
                 assert panel() == hwnd and first.poll() is None
+                assert not user.GetWindowLongW(hwnd, -16) & 0x10000
                 check_connection(conn, 3)
                 assert log.read_text("utf-8").count("Airdows listening on") == 1
                 print(

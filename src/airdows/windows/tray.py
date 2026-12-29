@@ -129,12 +129,22 @@ class AirdowsTrayApp:
 
             os.startfile(str(self.package[1].parent))
             return
+        legacy = packages.needs_legacy_settings(self.package[0])
+        warning = (
+            "\n\nThis older version requires your PIN, pairings and private receiver key "
+            "to be saved in plain text. They will stay that way until Airdows 0.9.1 or later "
+            "runs again, even if you cancel Setup. Convert settings and continue?"
+            if legacy
+            else ""
+        )
         if messagebox.askokcancel(
             "Airdows",
             f"Quit Airdows and open unsigned Setup {self.package[0]}?\n"
-            "The installer matches the published SHA-256. Playback will stop.",
+            "The installer matches the published SHA-256. Playback will stop." + warning,
+            default=messagebox.CANCEL,
             parent=self._panel.tools.win,
         ):
+            packages.legacy_approved = legacy
             packages.pending = self.package
             self.quit()
 

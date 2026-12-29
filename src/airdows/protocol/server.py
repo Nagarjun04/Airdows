@@ -209,16 +209,17 @@ class AirPlayServer:
             code = options.get("pin_code", "")
             if len(code) != 4 or not code.isascii() or not code.isdigit() or code == "3939":
                 raise ValueError("Enter four digits. 3939 is reserved for open playback.")
-        if options.pop("forget", False) or "require_pin" in options:
-            self.credentials.clear()
-            self.config.credentials.clear()
-            self.config.trusted_controllers.clear()
-        for key, value in options.items():
-            setattr(self.config, key, value)
-        self._allowed_ip = None
-        self.blocked = "Updating access"
-        await self.disconnect(True)
-        self.config.save()
+        forget = options.pop("forget", False) or "require_pin" in options
+        if forget:
+            options.update(credentials={}, trusted_controllers=[])
+        async with self._network_lock:
+            # Commit before altering live permissions or existing connections.
+            self.config.change_and_save(**options)
+            if forget:
+                self.credentials.clear()
+            self._allowed_ip = None
+            self.blocked = "Updating access"
+            await self.disconnect(True)
         await self._refresh_network(force=True)
 
     async def _monitor_lock(self):
@@ -362,19 +363,34 @@ class AirPlayServer:
             self._ptp = None
 
     def _on_pair(self, controller_id: bytes, ltpk: bytes) -> None:
+        if self.credentials.get(controller_id) == ltpk:
+            return
+        updated = {**self.config.credentials, controller_id.hex(): ltpk.hex()}
+        self.config.change_and_save(credentials=updated)
         self.credentials[controller_id] = ltpk
-        self.config.add_credential(controller_id, ltpk)
-        with contextlib.suppress(OSError):
-            self.config.save()
+
+    def _can_receive(self, session):
+        return (
+            not self.blocked
+            and (
+                not self.config.trusted_only
+                or (self._allowed_ip is not None and session.local_ip == self._allowed_ip)
+            )
+            and (not self.config.lock_receiver or unlocked())
+        )
+
+    async def _can_start(self, session):
+        """Reconfirm local access after waits for setup or user approval."""
+        if self.config.trusted_only:
+            profile = await asyncio.to_thread(network_id, session.local_ip)
+            if not profile or profile not in self.config.trusted_networks:
+                return False
+        return self._can_receive(session) and (not self.config.require_pin or bool(session.secure))
 
     async def _dispatch(self, session: AirPlayControlSession, req: RtspRequest) -> RtspResponse:
         """Only the session that opened the stream can control the shared player."""
         method = req.method.upper()
-        if (
-            self.blocked
-            or (self.config.trusted_only and session.local_ip != self._allowed_ip)
-            or (self.config.lock_receiver and not unlocked())
-        ):
+        if not self._can_receive(session):
             return RtspResponse(403, "Forbidden", {"Connection": "close"})
         if method == "GET" and req.uri == "/airdows/sync" and self.rooms:
             return self.rooms.response(session)
@@ -388,12 +404,8 @@ class AirPlayServer:
                 switching = previous not in (None, session)
                 if switching and not (self.config.allow_handoff and self.approve_switch):
                     return RtspResponse(453, "Not Enough Bandwidth")
-                if self.config.require_pin and not session.secure:
-                    return RtspResponse(403, "Forbidden")
-                if self.config.trusted_only and not session.approved:
-                    profile = await asyncio.to_thread(network_id, session.local_ip)
-                    if not profile or profile not in self.config.trusted_networks:
-                        return RtspResponse(403, "Forbidden", {"Connection": "close"})
+                if not await self._can_start(session):
+                    return RtspResponse(403, "Forbidden", {"Connection": "close"})
                 if self.config.ask_before_play and not session.approved:
                     key = session.fingerprint()
                     if not key or key not in self.config.trusted_controllers:
@@ -403,33 +415,36 @@ class AirPlayServer:
                                 choice = await asyncio.wait_for(
                                     self.approve(session.peer_ip, bool(key)), 18
                                 )
-                        if choice not in ("once", "trust") or self.blocked:
+                        if choice not in ("once", "trust") or not await self._can_start(session):
                             return RtspResponse(403, "Forbidden", {"Connection": "close"})
                         if choice == "trust" and key:
-                            self.config.trusted_controllers.append(key)
-                            self.config.save()
+                            self.config.change_and_save(
+                                trusted_controllers=[*self.config.trusted_controllers, key]
+                            )
                     session.approved = True
                 if switching:
                     # Ask even for trusted controllers. Release the old receiver
                     # only when a validated new stream is actually ready.
                     async def replace():
                         if previous is not self._owner:
+                            if not self._can_receive(session):
+                                raise PermissionError("Access changed")
                             return
                         accepted = False
                         with contextlib.suppress(TimeoutError):
                             accepted = await asyncio.wait_for(
                                 self.approve_switch(session.peer_ip, session._client_name), 16
                             )
-                        if not accepted or self.blocked or not self.config.allow_handoff:
+                        if (
+                            not accepted
+                            or not self.config.allow_handoff
+                            or not await self._can_start(session)
+                        ):
                             raise PermissionError("Switch declined")
-                        if self.config.lock_receiver and not unlocked():
-                            raise PermissionError("Receiver locked")
-                        if self.config.trusted_only:
-                            ident = await asyncio.to_thread(network_id, session.local_ip)
-                            if not ident or ident not in self.config.trusted_networks:
-                                raise PermissionError("Network changed")
                         if self._owner is previous:
                             await self.disconnect()
+                        if not self._can_receive(session):
+                            raise PermissionError("Access changed")
 
                     session.before_stream = replace
                 # A connection can outlive an advertisement or timing change.

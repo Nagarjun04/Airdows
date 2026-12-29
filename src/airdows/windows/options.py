@@ -257,7 +257,7 @@ class Options:
             server = self.engine.server
             d = self.engine.diagnostics()
             rules = (
-                "Both app rules enabled"
+                "App and local subnet match"
                 if self.app.rules
                 else "Review app rules"
                 if self.app.rules is False
@@ -328,10 +328,9 @@ class Options:
         self.action("Show tray player", lambda: self.p.compact(flyout=True), 22, 438, 454)
 
     def material(self, style):
-        self.cfg.backdrop = style
-        for win in (self.win, self.p.root):
-            backdrop(win, self.p.dark, style)
         self.set("backdrop", style)
+        for win in (self.win, self.p.root):
+            backdrop(win, self.p.dark, self.cfg.backdrop)
 
     def hotkeys(self):
         from .preferences import window
@@ -384,7 +383,7 @@ class Options:
 
     def build_updates(self):
         self.toggle("Check GitHub automatically", "auto_updates", 65)
-        self.toggle("Download verified updates automatically", "auto_download", 110, self.set_download)
+        self.toggle("Download verified updates automatically", "auto_download", 110)
         self.label("Checks at startup and daily while Airdows runs.", 151, 13)
         self.label("Windows Setup opens only when you choose Install.", 178, 13)
         self.update_text = self.label(
@@ -398,7 +397,7 @@ class Options:
         self.show_downloads()
         self.separator(376)
         self.label("Rollback", 385, 14, True, INK)
-        self.label("Download the previous stable version, then choose Install.", 411, 12)
+        self.label("Releases before 0.9.1 store the PIN and keys in plain text.", 411, 12)
         self.action("Download previous version", lambda: self.app.stage(rollback=True), 20, 447, 456)
 
     def show_downloads(self):
@@ -411,8 +410,3 @@ class Options:
             self.p.place(self.install_button, 20, 314, 456, 37)
         else:
             self.install_button.place_forget()
-
-    def set_download(self, key, value):
-        if value:
-            self.cfg.auto_updates = True
-        self.set(key, value)

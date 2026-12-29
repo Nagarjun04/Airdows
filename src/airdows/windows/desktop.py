@@ -44,6 +44,22 @@ def backdrop(win, dark, style):
         log.debug("System backdrop unavailable")
 
 
+def disable_maximize(root):
+    """Keep resizing and minimize, but remove the native maximize action."""
+    if sys.platform != "win32":
+        root.resizable(False, False)
+        return
+    root.update_idletasks()
+    hwnd = wt.HWND(int(root.wm_frame(), 0))
+    api = ct.windll.user32
+    style = api.GetWindowLongW(hwnd, -16)  # GWL_STYLE
+    if style & 0x10000:  # WS_MAXIMIZEBOX
+        api.SetWindowLongW(hwnd, -16, style & ~0x10000)
+        api.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x37)  # SWP_FRAMECHANGED, preserve placement
+    if not style or api.GetWindowLongW(hwnd, -16) & 0x10000:
+        root.resizable(False, False)
+
+
 class Button(ct.Structure):
     _fields_ = [
         ("mask", wt.DWORD),
@@ -149,6 +165,8 @@ class Desktop:
             self.failed.append(ACTIONS[key])
 
     def handle(self, hwnd, msg, w, param, _id, _data):
+        if msg == 0x112 and (w & 0xFFF0) == 0xF030:  # WM_SYSCOMMAND / SC_MAXIMIZE
+            return 0
         if msg == self.created:
             self.ready = True
             self.taskbar.last = None

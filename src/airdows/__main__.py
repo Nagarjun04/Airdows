@@ -79,7 +79,11 @@ def _run(parser, args, instance=None) -> None:
             print(f"[{dev.index}] {dev.name} - {dev.hostapi} @ {dev.default_samplerate}Hz{tag}")
         return
 
-    config = AirdowsConfig.load()
+    try:
+        config = AirdowsConfig.load()
+    except (ValueError, OSError):
+        _settings_error(parser, instance, default_config_dir())
+        return
     if args.name:
         config.speaker_name = args.name
     if args.port is not None:
@@ -99,7 +103,11 @@ def _run(parser, args, instance=None) -> None:
         print(build_firewall_ps_command(port=config.port))
         return
 
-    config.save()
+    try:
+        config.save()
+    except (OSError, ValueError):
+        _settings_error(parser, instance, default_config_dir())
+        return
     if instance is None:
         from .app import AirdowsEngine
 
@@ -111,6 +119,20 @@ def _run(parser, args, instance=None) -> None:
     from .windows.tray import AirdowsTrayApp
 
     AirdowsTrayApp(config, instance=instance).run(background=args.background)
+
+
+def _settings_error(parser, instance, folder):
+    message = (
+        "Airdows could not open or save your protected settings. Receiving is off. "
+        "Sign in with the original Windows account and check file permissions.\n\n"
+        f"Settings file: {folder / 'config.json'}"
+    )
+    if instance is None:
+        parser.error(message)
+    else:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "Airdows", 16)
 
 
 def cli_main() -> None:

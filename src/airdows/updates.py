@@ -6,9 +6,9 @@ import re
 from . import __version__
 from .windows.powershell import run_script
 
-PROFILE = "https://github.com/Nagarjun04"
+REPOSITORY = "https://github.com/Nagarjun04/Airdows"
 SUPPORT = "https://buymeacoffee.com/nagarjun4"
-RELEASES = PROFILE + "/Airdows/releases/latest"
+RELEASES = REPOSITORY + "/releases/latest"
 
 
 def parse_release(data, installed=__version__):

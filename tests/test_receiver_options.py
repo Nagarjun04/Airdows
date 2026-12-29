@@ -470,7 +470,7 @@ def _exercise_player(tmp_path):
                         child.invoke()
                 assert app.latest == "1.2.3" and not app._update_pending
                 assert {call.args[0] for call in browser.call_args_list} == {
-                    "https://github.com/Nagarjun04",
+                    "https://github.com/Nagarjun04/Airdows",
                     "https://github.com/Nagarjun04/Airdows/releases/latest",
                     "https://buymeacoffee.com/nagarjun4",
                 }
@@ -503,7 +503,15 @@ def _exercise_player(tmp_path):
             handoff.invoke()
             assert cfg.allow_handoff
             tools.page("Updates")
-            tools.set_download("auto_download", True)
+            with (
+                patch.object(cfg, "save", side_effect=OSError),
+                patch("tkinter.messagebox.showerror") as error,
+            ):
+                cfg.auto_updates = False
+                tools.set("auto_download", True)
+                assert not cfg.auto_updates and not cfg.auto_download
+                error.assert_called_once()
+            tools.set("auto_download", True)
             assert cfg.auto_download and cfg.auto_updates
             tools.set("auto_updates", False)
             assert not cfg.auto_download

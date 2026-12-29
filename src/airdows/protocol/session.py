@@ -455,9 +455,9 @@ class AirPlayControlSession:
             )
 
         if self._pair_setup.controller_id and self._pair_setup.controller_ltpk:
-            self.credentials[self._pair_setup.controller_id] = self._pair_setup.controller_ltpk
             if self.on_pair is not None:
                 self.on_pair(self._pair_setup.controller_id, self._pair_setup.controller_ltpk)
+            self.credentials[self._pair_setup.controller_id] = self._pair_setup.controller_ltpk
         elif self._pair_setup.pairing_secret is not None:
             self.pairing_secret = self._pair_setup.pairing_secret
             self._enable_control_encryption()

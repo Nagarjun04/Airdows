@@ -52,12 +52,29 @@ def check_firewall_rules() -> bool:
     if sys.platform != "win32":
         return False
     try:
+        exe = sys.executable if getattr(sys, "frozen", False) else sys._base_executable
+        # A rule left by a portable copy can have the right name and still
+        # point at the wrong executable. Report uncertainty rather than success.
         result = run_script(
-            "(Get-NetFirewallRule -Name Airdows-TCP,Airdows-UDP -Enabled True "
-            "-ErrorAction SilentlyContinue | Measure-Object).Count",
+            "$program = '"
+            + exe.replace("'", "''")
+            + "'\n"
+            + r"""
+$ErrorActionPreference = 'Stop'
+foreach ($protocol in 'TCP','UDP') {
+    $rule = Get-NetFirewallRule -Name "Airdows-$protocol" -PolicyStore ActiveStore
+    if ($rule.Enabled -ne 'True' -or $rule.Profile -ne 'Private' -or
+        $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow') { exit 1 }
+    if (($rule | Get-NetFirewallApplicationFilter).Program -ne $program) { exit 1 }
+    if (($rule | Get-NetFirewallPortFilter).Protocol -ne $protocol) { exit 1 }
+    $scope = @(( $rule | Get-NetFirewallAddressFilter ).RemoteAddress)
+    if ($scope.Count -ne 1 -or $scope[0] -ne 'LocalSubnet') { exit 1 }
+}
+'matched'
+""",
             12,
         )
-        return result.stdout.strip() == "2"
+        return result.returncode == 0 and result.stdout.strip() == "matched"
     except (OSError, subprocess.TimeoutExpired):
         return False
 

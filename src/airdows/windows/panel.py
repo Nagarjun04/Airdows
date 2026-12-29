@@ -50,7 +50,6 @@ class ReceiverPanel(Controls):
         self.floating = None
         root.title("Airdows")
         root.configure(bg=self.color(PAPER))
-        root.resizable(True, True)
         self.image = image
         self.widget = None
         self._resize_id = None
@@ -76,9 +75,11 @@ class ReceiverPanel(Controls):
         y = max(0, (root.winfo_screenheight() - h) // 2 - self.px(28))
         root.geometry(f"{w}x{h}+{x}+{y}")
         root.bind("<Configure>", self.resize)
-        from .desktop import backdrop
+        from .desktop import backdrop, disable_maximize
 
         backdrop(root, self.dark, self.app.config.backdrop)
+        disable_maximize(root)
+        root.bind("<Map>", lambda event: disable_maximize(root) if event.widget == root else None)
 
     def advanced(self, tab="Sound"):
         self.in_settings = True

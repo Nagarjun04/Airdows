@@ -321,6 +321,30 @@ async def test_approved_handoff_keeps_first_sender_until_consent():
         await server.stop()
 
 
+async def test_repeated_setup_pause_teardown_and_recovery():
+    server = AirPlayServer(AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False))
+    with patch.object(AirPlayAdvertiser, "start"):
+        port = await server.start()
+        try:
+            for i in range(12):
+                conn = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    setup = {"streams": [{"type": 103, "audioFormat": 1 << 23, "streamID": 1}]}
+                    assert (await _send(conn, "SETUP", setup))[0] == 200
+                    assert server.active_session.has_audio
+                    assert (await _send(conn, "PAUSE"))[0] == 200
+                    assert (await _send(conn, "TEARDOWN", {"streams": [{"streamID": 1}]}))[0] == 200
+                    assert not server.active_session
+                finally:
+                    conn[1].close()
+                    await conn[1].wait_closed()
+                if i % 3 == 0:
+                    await server.recover()
+        finally:
+            await asyncio.wait_for(server.stop(), 5)
+    assert not server._clients and not server._sessions and server._owner is None
+
+
 async def test_recovery_and_idle_disconnect_on_same_network():
     server = AirPlayServer(
         AirdowsConfig(port=0, bind_address="127.0.0.1", enable_ptp=False, idle_minutes=5)

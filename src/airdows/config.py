@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import uuid
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
@@ -14,6 +15,62 @@ from enum import StrEnum
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+_WRITE_LOCK = threading.RLock()
+_PRIVATE_FIELDS = (
+    "identity_seed_hex",
+    "credentials",
+    "pin_code",
+    "require_pin",
+    "trusted_only",
+    "trusted_networks",
+    "trusted_controllers",
+    "ask_before_play",
+    "allow_handoff",
+    "lock_receiver",
+)
+_PROTECTED = "dpapi-v1:"
+
+
+def _read_settings(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Expected a settings object")
+    # Older readers must reject protected files instead of starting with an
+    # open identity. Use the old seed field as the versioned envelope.
+    token = raw.get("identity_seed_hex", "")
+    if not isinstance(token, str):
+        raise ValueError("Invalid receiver identity")
+    if "protection" in raw or token.startswith(_PROTECTED):
+        if os.name != "nt" or raw.get("protection") != 1 or not token.startswith(_PROTECTED):
+            raise ValueError("Incompatible settings protection")
+        from .windows.protection import unprotect
+
+        private = unprotect(token[len(_PROTECTED) :])
+        if private.keys() != set(_PRIVATE_FIELDS) or not private.get("identity_seed_hex"):
+            raise ValueError("Incomplete private settings")
+        raw.update(private)
+    for name in (
+        "require_pin",
+        "ask_before_play",
+        "trusted_only",
+        "lock_receiver",
+        "allow_handoff",
+        "private_listening",
+        "link_windows_volume",
+    ):
+        if name in raw and type(raw[name]) is not bool:
+            raise ValueError("Invalid access or privacy preference")
+    pin = raw.get("pin_code", "3939")
+    if not isinstance(pin, str) or (
+        raw.get("require_pin")
+        and (len(pin) != 4 or not pin.isascii() or not pin.isdigit() or pin == "3939")
+    ):
+        raise ValueError("Invalid PIN settings")
+    if not isinstance(raw.get("credentials", {}), dict):
+        raise ValueError("Invalid pairing data")
+    if "port" in raw and (type(raw["port"]) is not int or not 0 <= raw["port"] <= 65535):
+        raise ValueError("Invalid control port")
+    return raw
 
 
 class QualityMode(StrEnum):
@@ -175,6 +232,16 @@ class AirdowsConfig:
 
     def __post_init__(self):
         self.validate_sound()
+        if type(self.master_volume) not in (float, int) or not 0 <= self.master_volume <= 1:
+            self.master_volume = 0.0
+        if type(self.buffer_ms) is not int or not 1 <= self.buffer_ms <= 3000:
+            self.buffer_ms = 180
+        if type(self.latency_offset_ms) is not int or not 0 <= self.latency_offset_ms <= 1500:
+            self.latency_offset_ms = 0
+        if not isinstance(self.output_device, str):
+            self.output_device = None
+        if not isinstance(self.reference_ip, str):
+            self.reference_ip = ""
         if not isinstance(self.sound_profiles, dict):
             self.sound_profiles = {}
         self.sound_profiles = {
@@ -224,7 +291,7 @@ class AirdowsConfig:
                 setattr(self, key, [])
         if type(self.boost_db) is not int or self.boost_db not in (0, 3, 6, 9, 12):
             self.boost_db = 0
-        self.volume_limit = max(0, min(100, int(self.volume_limit)))
+        self.volume_limit = max(0, min(100, self.volume_limit)) if type(self.volume_limit) is int else 0
         if self.channel not in ("Stereo", "Left", "Right"):
             self.channel = "Stereo"
         if self.buffer_mode not in ("Standard", "Adaptive", "Low latency"):
@@ -259,7 +326,7 @@ class AirdowsConfig:
         for cid_hex, ltpk_hex in self.credentials.items():
             try:
                 out[bytes.fromhex(cid_hex)] = bytes.fromhex(ltpk_hex)
-            except ValueError:
+            except (ValueError, TypeError):
                 continue
         return out
 
@@ -273,29 +340,54 @@ class AirdowsConfig:
         target = path or (default_config_dir() / "config.json")
         if target.exists():
             try:
-                raw = json.loads(target.read_text(encoding="utf-8"))
+                raw = _read_settings(json.loads(target.read_text(encoding="utf-8")))
                 known = {f.name for f in cls.__dataclass_fields__.values()}
                 filtered = {k: v for k, v in raw.items() if k in known}
                 cfg = cls(**filtered)
                 cfg.ensure_identity()
                 return cfg
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
-                raise ValueError(f"Cannot read settings. Check {target}") from exc
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+                raise ValueError(f"Cannot read settings. Check {target}") from None
         cfg = cls()
         cfg.ensure_identity()
         return cfg
 
-    def save(self, path: Path | None = None) -> Path:
-        """Persist configuration atomically to disk."""
+    def change_and_save(self, **changes):
+        """Serialize access changes with other writes. Undo a failed save."""
+        with _WRITE_LOCK:
+            previous = {key: getattr(self, key) for key in changes}
+            try:
+                for key, value in changes.items():
+                    setattr(self, key, value)
+                self.save()
+            except Exception:
+                for key, value in previous.items():
+                    setattr(self, key, value)
+                raise
+
+    def save(self, path: Path | None = None, *, legacy=False) -> Path:
+        """Serialize concurrent callers so an older snapshot can't replace a newer one."""
+        with _WRITE_LOCK:
+            return self._write(path, legacy)
+
+    def _write(self, path, legacy):
+        """Protect private fields before writing even the temporary file."""
         target = path or (default_config_dir() / "config.json")
         self.ensure_identity()
+        data = asdict(self)
+        if os.name == "nt" and not legacy:
+            from .windows.protection import protect
+
+            private = {name: data.pop(name) for name in _PRIVATE_FIELDS}
+            data["identity_seed_hex"] = _PROTECTED + protect(private)
+            data["protection"] = 1
         target.parent.mkdir(parents=True, exist_ok=True)
         # Multiple threads can persist settings. Give each writer its own file
         # in the destination directory and close it before a Windows replace.
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=target.parent, prefix=".airdows-", delete_on_close=False
         ) as stream:
-            json.dump(asdict(self), stream, indent=2)
+            json.dump(data, stream, indent=2, allow_nan=False)
             stream.close()
             Path(stream.name).replace(target)
         return target

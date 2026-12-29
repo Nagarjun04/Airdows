@@ -16,7 +16,7 @@ from ..audio import list_wasapi_output_devices
 from ..audio.effects import BANDS, PRESETS, preset_name, spectrum
 from ..discovery import detect_local_ipv4_addresses
 from ..protocol.rooms import local_peer
-from ..updates import PROFILE, RELEASES, SUPPORT
+from ..updates import RELEASES, REPOSITORY, SUPPORT
 from .access import network_id
 from .artwork import ACCENT, INK, MUTED, PAPER, RULE, WHITE, rounded
 from .miniplayer import _fit, decode_cover, record_icon, transport_icon
@@ -374,12 +374,23 @@ class Preferences(Options):
         self.p.place(btn, 422, y, 54, 36)
 
     def set(self, key, value):
+        changes = {key: value}
         if key == "auto_updates" and not value:
-            self.cfg.auto_download = False
+            changes["auto_download"] = False
+        if key == "auto_download" and value:
+            changes["auto_updates"] = True
         if key in ("eq_db", "boost_db", "eq_preamp_db"):
-            self.cfg.original = False
-        setattr(self.cfg, key, value)
-        self.cfg.save()
+            changes["original"] = False
+        try:
+            self.cfg.change_and_save(**changes)
+        except (OSError, ValueError):
+            self.page(self.tab)
+            messagebox.showerror(
+                "Airdows",
+                "Could not save settings. Check your Windows account and file permissions.",
+                parent=self.win,
+            )
+            return
         if key in ("theme", "icon_style"):
             from .tray import render_tray_icon
 
@@ -789,7 +800,9 @@ class Preferences(Options):
         self.access(require_pin=value, pin_code=code)
 
     def trust(self):
-        ip = detect_local_ipv4_addresses()[0]
+        ip = self.engine.server.address
+        if ip == "127.0.0.1":
+            ip = detect_local_ipv4_addresses()[0]
 
         def done(future):
             if not self.win.winfo_exists():
@@ -890,7 +903,7 @@ class Preferences(Options):
         self.separator(339)
         self.label("Made by Nagarjun", 353, 16, True, INK)
         self.label("Feedback and contributions are welcome.", 383, 13)
-        self.action("GitHub profile  ↗", lambda: webbrowser.open(PROFILE), 21, 430, 216)
+        self.action("GitHub repository  ↗", lambda: webbrowser.open(REPOSITORY), 21, 430, 216)
         self.action("Buy Me a Coffee  ↗", lambda: webbrowser.open(SUPPORT), 251, 430, 225)
 
     def live(self):

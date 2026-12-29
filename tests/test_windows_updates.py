@@ -70,6 +70,9 @@ def test_wrong_direction_or_conflicting_checksum_fails(downloads):
     downloads["AirdowsSetup.exe"] = b"MZ" + b"x" * 1_000_000
     with pytest.raises(ValueError, match="verification"):
         packages.verified_installer("0.9.1")
+    downloads["SHA256SUMS-Windows.txt"] *= 2
+    with pytest.raises(ValueError, match="Conflicting"):
+        packages.verified_installer("0.9.1")
     downloads["SHA256SUMS-Windows.txt"] = b"invalid"
     with pytest.raises(ValueError, match="Conflicting"):
         packages.verified_installer("0.9.1")

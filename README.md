@@ -9,15 +9,19 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.9.0
+## Airdows 0.9.1
 
-Resize the player, click the stream badge to see the audio path, or click the tray icon during playback for quick controls. The slider and mute button on the player adjust Airdows alone. Phone volume sync in shared mode still controls the Windows output.
+The player now keeps its windowed layout. Drag the edges to resize, minimize it, or use the tray for quick controls. Click the stream badge to see the audio path. **About → GitHub repository** opens this project.
+
+Windows protects your receiver identity, PIN and pairing records under your sign-in account when Airdows first saves its settings. Keep using the same Windows account after upgrading. See [settings and rollback](SECURITY.md#protect-your-data) before installing an older release.
+
+The slider and mute button on the player adjust Airdows alone. Phone volume sync in shared mode still controls the Windows output.
 
 For quiet streams, open **EQ & more settings → Sound** to check the Windows mixer level. Open **Studio** to try automatic level matching or compare your tuning with the original at a similar volume. The new sound effects are off by default.
 
 <img src="docs/preview/idle.png" width="36%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="36%" alt="Sample track with artwork, transport controls and stream quality">
 
-These screenshots use sample data. Open Settings with the sliders button or press **Ctrl + ,**. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
+These screenshots use sample data. Open Settings with the sliders button or press **Ctrl + ,**. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#091-release-checks) for the checks and remaining risks.
 
 ### More settings
 
@@ -36,7 +40,7 @@ Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-cl
 | Live | See output mode, resampling, buffer depth, driver latency, underruns, clock error, UDP sequence gaps and reference round trip. Enable the spectrum or export a JSON report without track or device names. |
 | Windows | Assign system-wide shortcuts, set a sleep timer for the connected sender, disconnect after inactivity or follow the Windows default output. Mica and Acrylic frame effects depend on Windows settings and version. |
 | Updates | Check for new releases or download an earlier installer. Automatic checks and downloads are opt-in. |
-| About | Open the author's [GitHub profile](https://github.com/Nagarjun04) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
+| About | Open the [Airdows repository](https://github.com/Nagarjun04/Airdows) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
 
 ### Tuning the sound
 
@@ -76,7 +80,7 @@ Setup installs for your Windows account. Uninstall leaves speaker preferences, p
 
 The optional [portable Airdows.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/Airdows.exe) runs directly without an uninstall entry. When switching from portable, quit the old copy and start the installed version from Start. If you previously enabled automatic startup, turn it off in the old copy first. Both versions share your settings. You can delete the old portable file once the installed copy works.
 
-Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Older versions may ignore newer settings. The portable edition uses the same Setup wizard for these downloads.
+Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Earlier releases cannot read the protected settings. Rolling back to 0.9.0 or earlier through the app requires explicit confirmation to convert credentials back to plain text. The portable edition uses the same Setup wizard for these downloads.
 
 Both downloads are **unsigned**. Windows may display a publisher or SmartScreen warning. Compare `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` with [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
 
@@ -104,7 +108,7 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.
 3. Select **Output** in Airdows to choose speakers or headphones. Use **Hide to tray** to keep listening. Closing the window also leaves the receiver running. Choose **Quit** to disconnect.
 
-After sleep or a Wi-Fi change, Airdows refreshes discovery. If the phone ended the session, select the speaker again. **Live → Connection check** shows the receiver address, timing and whether both Airdows firewall rules are enabled. In **Access**, enable **Allow requests to switch senders** to get a local confirmation before replacing a stream. Only one sender can play at a time.
+After sleep or a Wi-Fi change, Airdows refreshes discovery. If the phone ended the session, select the speaker again. **Live → Connection check** shows the receiver address, timing and whether the private firewall rules match the running program and local subnet. In **Access**, enable **Allow requests to switch senders** to get a local confirmation before replacing a stream. Only one sender can play at a time.
 
 Open Airdows from Start or your desktop shortcut at any time. If it’s already in the tray, the same window reopens while your stream continues. **Quit** stops the receiver.
 
