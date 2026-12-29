@@ -6,7 +6,7 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from .artwork import ACCENT, INK, MINT, MUTED, PAPER, RESAMPLE, RULE, WHITE, rounded
+from .artwork import ACCENT, AMBER, INK, MINT, MUTED, PAPER, RESAMPLE, RULE, WHITE, rounded
 
 
 def symbol(name, size, color):
@@ -20,6 +20,9 @@ def symbol(name, size, color):
         for y, x in ((20, 60), (48, 32), (76, 56)):
             stroke(((11, y), (85, y)))
             draw.ellipse((x - 10, y - 10, x + 10, y + 10), fill=WHITE, outline=color, width=6)
+    elif name == "compact":
+        draw.rounded_rectangle((6, 15, 90, 81), 10, outline=color, width=6)
+        draw.rounded_rectangle((44, 43, 80, 70), 5, fill=color)
     elif name == "output":
         draw.rounded_rectangle((24, 6, 72, 90), 10, outline=color, width=6)
         draw.ellipse((41, 18, 55, 32), fill=color)
@@ -54,6 +57,33 @@ def toggle(on: bool, width: int, height: int):
     return image.resize((width, height), RESAMPLE)
 
 
+DARK = {
+    PAPER: "#141519",
+    WHITE: "#23252c",
+    INK: "#f3f4f8",
+    MUTED: "#b4bac7",
+    ACCENT: "#56e1b1",
+    MINT: "#324540",
+    RULE: "#363942",
+    AMBER: "#ffbc77",
+    "#bc303c": "#ff888c",
+}
+
+
+def dark_mode(theme):
+    if theme == "System":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+            ) as key:
+                return not winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
+        except (ImportError, OSError):
+            return False
+    return theme == "Dark"
+
+
 class Controls:
     """Place controls in logical pixels so resizing artwork cannot move the window."""
 
@@ -64,6 +94,11 @@ class Controls:
             (root.winfo_screenwidth() - 16) / 420,
         )
         self.images = {}
+
+        self.dark = False
+
+    def color(self, key):
+        return DARK.get(key, key) if self.dark else key
 
     def px(self, n):
         return round(n * self.scale)
@@ -86,22 +121,24 @@ class Controls:
         return self.images[key]
 
     def card(self, parent, y, height, *, lines=()):
-        frame = self.place(tk.Frame(parent, bg=PAPER), 20, y, 380, height)
+        frame = self.place(tk.Frame(parent, bg=self.color(PAPER)), 20, y, 380, height)
         photo = self.photo(
             ("card", height),
-            lambda: rounded(Image.new("RGB", (self.px(380), self.px(height)), WHITE), self.px(21)),
+            lambda: rounded(
+                Image.new("RGB", (self.px(380), self.px(height)), self.color(WHITE)), self.px(21)
+            ),
         )
-        self.place(tk.Label(frame, image=photo, bg=PAPER, bd=0), 0, 0, 380, height)
+        self.place(tk.Label(frame, image=photo, bg=self.color(PAPER), bd=0), 0, 0, 380, height)
         for line in lines:
-            self.place(tk.Frame(frame, bg=RULE), 16, line, 348, 1)
+            self.place(tk.Frame(frame, bg=self.color(RULE)), 16, line, 348, 1)
         return frame
 
     def label(self, parent, text, x, y, w, h, size=14, *, color=INK, bold=False, bg=WHITE, anchor="w"):
         item = tk.Label(
             parent,
             text=text,
-            fg=color,
-            bg=bg,
+            fg=self.color(color),
+            bg=self.color(bg),
             font=self.font(size, bold),
             bd=0,
             anchor=anchor,
@@ -112,6 +149,7 @@ class Controls:
         return self.place(item, x, y, w, h)
 
     def icon(self, parent, name, x, y, size=20, color=MUTED, bg=WHITE):
+        bg, color = self.color(bg), self.color(color)
         photo = self.photo((name, size, color), lambda: symbol(name, self.px(size), color))
         self.place(tk.Label(parent, image=photo, bg=bg, bd=0), x, y, size, size)
 
@@ -133,6 +171,10 @@ class Controls:
         pill=None,
         glyph=None,
     ):
+        bg = self.color(bg)
+        if pill != ACCENT:
+            color = self.color(color)
+            pill = self.color(pill)
         button = tk.Button(
             parent,
             text=text,
@@ -164,15 +206,15 @@ class Controls:
                 return image
 
             fill = pill or bg
-            hover = "#005e47" if pill == ACCENT else MINT
+            hover = "#005e47" if pill == ACCENT else self.color(MINT)
             normal = self.photo((glyph, w, h, fill, color), lambda: face(fill))
             over = self.photo((glyph, w, h, hover, color), lambda: face(hover))
             button.bind("<Enter>", lambda _: button.configure(image=over))
             button.bind("<Leave>", lambda _: button.configure(image=normal))
             button.configure(image=normal, compound="none" if glyph else "center")
         else:
-            button.configure(activebackground=MINT)
-            button.bind("<Enter>", lambda _: button.configure(bg=MINT))
+            button.configure(activebackground=self.color(MINT))
+            button.bind("<Enter>", lambda _: button.configure(bg=self.color(MINT)))
             button.bind("<Leave>", lambda _: button.configure(bg=bg))
         return self.place(button, x, y, w, h)
 
@@ -187,9 +229,9 @@ class Controls:
             command=callback,
             image=thumb(False),
             selectimage=thumb(True),
-            bg=WHITE,
-            activebackground=WHITE,
-            selectcolor=WHITE,
+            bg=self.color(WHITE),
+            activebackground=self.color(WHITE),
+            selectcolor=self.color(WHITE),
             bd=0,
             indicatoron=False,
             relief="flat",
@@ -198,7 +240,7 @@ class Controls:
             cursor="hand2",
             takefocus=True,
             highlightthickness=1,
-            highlightbackground=WHITE,
+            highlightbackground=self.color(WHITE),
             highlightcolor=ACCENT,
             padx=0,
             pady=0,

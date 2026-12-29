@@ -15,6 +15,7 @@ from pystray import Menu, MenuItem
 from ..app import AirdowsEngine, PlaybackState, ReceiverStatus
 from ..audio import list_wasapi_output_devices
 from ..config import AirdowsConfig, normalize_speaker_name
+from ..updates import check_update
 from .autostart import is_autostart_enabled, set_autostart_enabled
 from .firewall import is_public_network, request_firewall_setup
 from .instance import TrayInstance
@@ -25,13 +26,17 @@ from .volume import windows_volume
 log = logging.getLogger("airdows.windows.tray")
 
 
-def render_tray_icon(state: PlaybackState = PlaybackState.IDLE, size: int = 64) -> Image.Image:
+def render_tray_icon(
+    state: PlaybackState = PlaybackState.IDLE, size: int = 64, style="Green"
+) -> Image.Image:
     """Draw a scalable audio broadcast glyph for both light and dark taskbars."""
     color = {
         PlaybackState.IDLE: "#006b51",
         PlaybackState.STREAMING: "#009862",
         PlaybackState.PAUSED: "#b46612",
     }[state]
+    if state != PlaybackState.PAUSED and style != "Green":
+        color = {"Ocean": "#206bc7", "Violet": "#7952bd", "Graphite": "#353841"}.get(style, color)
     image = Image.new("RGBA", (256, 256))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((4, 4, 252, 252), radius=62, fill=color)
@@ -60,15 +65,66 @@ class AirdowsTrayApp:
         self._ready = False
         self._checking = False
         self._address = ""
+        self._blocked = ""
         self._panel: ReceiverPanel
         self.media = WindowsMedia(self)
         self._updating = False
         self._pending = set()
         self._volume_check = 0
+        self.engine.server.approve = self.approve
+        self._track = None
+        self.update_status = ""
+        self.latest = None
+        self._update_pending = False
+
+    def check_updates(self, auto=False):
+        if self._update_pending:
+            return
+        self._update_pending = True
+        self.update_status = "Checking GitHub…"
+
+        def ready(result):
+            self._update_pending = False
+            if result.cancelled() or result.exception():
+                self.update_status = "Couldn’t reach GitHub. Try again later."
+                return
+            self.latest = result.result()
+            self.update_status = (
+                f"Version {self.latest} is available" if self.latest else "You’re up to date"
+            )
+            if auto and self.latest and self._icon and self.config.auto_updates:
+                self._icon.notify("See More settings › About for release notes.", self.update_status)
+
+        self._submit(asyncio.to_thread(check_update), ready)
+
+    async def approve(self, host, verified):
+        from .preferences import request_playback
+
+        loop = asyncio.get_running_loop()
+        result = loop.create_future()
+
+        def answer(choice):
+            if not result.done():
+                result.set_result(choice)
+
+        self._post(
+            request_playback,
+            self._panel,
+            host,
+            verified,
+            result,
+            lambda choice: loop.call_soon_threadsafe(answer, choice),
+        )
+        return await result
+
+    def disconnect(self):
+        self._submit(self.engine.server.disconnect(), self._switched)
 
     def status_text(self):
         if not self._ready:
             return "Starting…"
+        if self.engine.server.blocked:
+            return self.engine.server.blocked
         if self.engine.status.state == PlaybackState.IDLE and self.engine.server.address == "127.0.0.1":
             return "Waiting for Wi-Fi"
         return {
@@ -105,13 +161,19 @@ class AirdowsTrayApp:
             log.exception("Tray action failed")
             if self._panel.root.winfo_viewable():
                 self._panel.error("Could not complete this action. See the Airdows log for details.")
-        if self._ready and self._address != self.engine.server.address:
+        if self._ready and (
+            self._address != self.engine.server.address or self._blocked != self.engine.server.blocked
+        ):
+            self._blocked = self.engine.server.blocked
             self._address = self.engine.server.address
             self._refresh()
             self.check_network()
+        self._panel.root.after(100, self._tick)
         self._panel.refresh_sync()
         self._panel.refresh_quality()
         self._panel.mini.refresh_controls()
+        if self._panel.floating:
+            self._panel.floating.refresh()
         self.media.refresh()
         if self._volume_check == 0 and self._panel.root.winfo_viewable():
             if self.config.link_windows_volume and self.engine.status.state != PlaybackState.IDLE:
@@ -119,7 +181,6 @@ class AirdowsTrayApp:
             else:
                 self._panel.volume_text.configure(text="")
         self._volume_check = (self._volume_check + 1) % 5
-        self._panel.root.after(100, self._tick)
 
     async def _volume_level(self):
         return self.engine.read_volume()
@@ -151,9 +212,16 @@ class AirdowsTrayApp:
         self._panel.refresh()
         if self._icon is not None:
             st = self.engine.status
+            track = (st.track_title, st.track_artist)
+            if track != self._track:
+                self._track = track
+                if st.track_title and self.config.notifications and not self.config.private_listening:
+                    self._icon.notify(
+                        st.track_artist[:120] or self.config.speaker_name, st.track_title[:60]
+                    )
             if st.state != self._last_state:
                 self._last_state = st.state
-                self._icon.icon = render_tray_icon(st.state)
+                self._icon.icon = render_tray_icon(st.state, style=self.config.icon_style)
             label = self._now_playing_label(None) if st.track_title else self.status_text()
             title = f"{self.config.speaker_name}\n{label}"
             self._icon.title = title.encode("utf-16-le")[:248].decode("utf-16-le", "ignore")
@@ -164,6 +232,8 @@ class AirdowsTrayApp:
 
     def _now_playing_label(self, _item) -> str:
         st = self.engine.status
+        if self.config.private_listening:
+            return self.status_text()
         track = " — ".join(s for s in (st.track_title, st.track_artist) if s)
         return f"♪ {track[:90]}"
 
@@ -176,10 +246,11 @@ class AirdowsTrayApp:
                 radio=True,
             )
         ]
-        for dev in list_wasapi_output_devices():
+        fav = self.config.favourite_outputs
+        for dev in sorted(list_wasapi_output_devices(), key=lambda item: item.name not in fav):
             items.append(
                 MenuItem(
-                    dev.name,
+                    ("★  " if dev.name in fav else "") + dev.name,
                     lambda *, name=dev.name: self._post(self.switch_device, name),
                     checked=lambda _, n=dev.name: self.config.output_device == n,
                     radio=True,
@@ -309,9 +380,18 @@ class AirdowsTrayApp:
                 self._now_playing_label,
                 None,
                 enabled=False,
-                visible=lambda _: bool(self.engine.status.track_title),
+                visible=lambda _: (
+                    bool(self.engine.status.track_title) and not self.config.private_listening
+                ),
             ),
             Menu.SEPARATOR,
+            MenuItem("Compact player", lambda: self._post(self._panel.compact)),
+            MenuItem("More settings…", lambda: self._post(self._panel.advanced)),
+            MenuItem(
+                "Disconnect",
+                lambda: self._post(self.disconnect),
+                enabled=lambda _: bool(self.engine.server.active_session),
+            ),
             MenuItem("Output device", self._build_device_menu()),
             MenuItem("Sync offset", self._build_latency_menu()),
             MenuItem("Rename speaker…", lambda: self._post(self._panel.rename)),
@@ -339,6 +419,8 @@ class AirdowsTrayApp:
             self.quit()
             return
         self._ready = True
+        if self.config.auto_updates:
+            self.check_updates(auto=True)
         self._refresh()
         self.check_network()
 
@@ -360,9 +442,12 @@ class AirdowsTrayApp:
 
         windll.user32.SetProcessDPIAware()
         set_app_id()
-        self._panel = ReceiverPanel(self, render_tray_icon(size=128))
+        self._panel = ReceiverPanel(self, render_tray_icon(size=128, style=self.config.icon_style))
         self._icon = pystray.Icon(
-            "Airdows", icon=render_tray_icon(), title="Starting Airdows…", menu=self._build_menu()
+            "Airdows",
+            icon=render_tray_icon(style=self.config.icon_style),
+            title="Starting Airdows…",
+            menu=self._build_menu(),
         )
         thread = threading.Thread(target=self._run_receiver, name="Receiver", daemon=True)
         thread.start()

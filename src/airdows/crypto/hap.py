@@ -166,6 +166,7 @@ class PairVerifyServer:
     _eph_priv: X25519PrivateKey | None = None
     _eph_pub: bytes = b""
     _peer_eph_pub: bytes = b""
+    verified_key: bytes | None = None
     _verify_key: bytes = b""
     shared_secret: bytes | None = None
     completed: bool = False
@@ -182,6 +183,8 @@ class PairVerifyServer:
 
     def _handle_m1(self, tlv: dict[int, bytes]) -> bytes:
         try:
+            self.verified_key = None
+            self.completed = False
             self._peer_eph_pub = tlv[Tag.PUBLIC_KEY]
         except KeyError as exc:
             raise PairingError(ERR_AUTHENTICATION, "Pair-verify M1 missing public key") from exc
@@ -222,6 +225,7 @@ class PairVerifyServer:
         except Exception as exc:
             raise PairingError(ERR_AUTHENTICATION, "Pair-verify peer signature invalid") from exc
 
+        self.verified_key = peer_pub
         self.completed = True
         return tlv8.encode({Tag.STATE: bytes((STATE_M4,))})
 

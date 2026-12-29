@@ -72,8 +72,64 @@ class AirdowsConfig:
     enable_ptp: bool = True
     enable_raop: bool = True
     quality_mode: QualityMode = QualityMode.AUTOMATIC
+    eq_db: list[int] = field(default_factory=lambda: [0] * 10)
+    exclusive: bool = False
+    buffer_mode: str = "Standard"
+    volume_limit: int = 100
+    channel: str = "Stereo"
+    favourite_outputs: list[str] = field(default_factory=list)
+    follow_headphones: bool = False
+    rooms: dict[str, dict] = field(default_factory=dict, repr=False)
+    sync_role: str = "Independent"
+    reference_ip: str = field(default="", repr=False)
+    theme: str = "Light"
+    icon_style: str = "Green"
+    visualizer: bool = False
+    always_on_top: bool = False
+    notifications: bool = False
+    private_listening: bool = False
+    ask_before_play: bool = False
+    lock_receiver: bool = False
+    trusted_only: bool = False
+    trusted_networks: list[str] = field(default_factory=list, repr=False)
+    trusted_controllers: list[str] = field(default_factory=list, repr=False)
+    auto_updates: bool = False
 
     def __post_init__(self):
+        if (
+            not isinstance(self.eq_db, list)
+            or len(self.eq_db) != 10
+            or not all(type(v) is int and -12 <= v <= 12 for v in self.eq_db)
+        ):
+            self.eq_db = [0] * 10
+        if not isinstance(self.rooms, dict):
+            self.rooms = {}
+        self.rooms = {
+            name: room
+            for name, room in self.rooms.items()
+            if isinstance(name, str)
+            and isinstance(room, dict)
+            and "output_device" in room
+            and isinstance(room["output_device"], str | None)
+            and isinstance(room.get("master_volume"), float | int)
+            and 0 <= room["master_volume"] <= 1
+            and isinstance(room.get("latency_offset_ms"), int)
+            and 0 <= room["latency_offset_ms"] <= 1500
+            and room.get("channel") in ("Stereo", "Left", "Right")
+            and room.get("sync_role") in ("Reference", "Follow", "Independent")
+            and isinstance(room.get("reference_ip"), str)
+        }
+        for key in ("trusted_networks", "trusted_controllers", "favourite_outputs"):
+            items = getattr(self, key)
+            if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
+                setattr(self, key, [])
+        self.volume_limit = max(0, min(100, int(self.volume_limit)))
+        if self.channel not in ("Stereo", "Left", "Right"):
+            self.channel = "Stereo"
+        if self.buffer_mode not in ("Standard", "Adaptive", "Low latency"):
+            self.buffer_mode = "Standard"
+        if self.sync_role not in ("Independent", "Reference", "Follow"):
+            self.sync_role = "Independent"
         try:
             self.quality_mode = QualityMode(self.quality_mode)
         except ValueError:

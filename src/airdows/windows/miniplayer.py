@@ -49,10 +49,10 @@ def record_icon(size: int) -> Image.Image:
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def transport_icon(action: str, size: int, enabled: bool) -> Image.Image:
+def transport_icon(action: str, size: int, enabled: bool, foreground=INK) -> Image.Image:
     image = Image.new("RGBA", (120, 120))
     pen = ImageDraw.Draw(image)
-    ink = INK if enabled else "#96aba5"
+    ink = foreground if enabled else "#96aba5"
     if action in ("play", "pause"):
         pen.ellipse((1, 1, 118, 118), fill=ACCENT if enabled else "#96aba5")
         if action == "play":
@@ -89,14 +89,19 @@ class MiniPlayer:
         self.size = panel.px(152)
         self.width = panel.px(334)
         self.dimensions = (panel.px(380), panel.px(184))
-        self.placeholder = ImageTk.PhotoImage(album_scene(record_icon(self.size), *self.dimensions))
+        self.surface = panel.color(WHITE)
+        self.base = album_scene(record_icon(self.size), *self.dimensions, self.surface)
+        self.current = self.base
+        self.placeholder = ImageTk.PhotoImage(self.base)
         self.cover = panel.place(
             tk.Label(row, image=self.placeholder, bg=row["bg"], bd=0), 0, 0, 380, 184
         )
         self.title = panel.label(row, "", 20, 182, 340, 28, 20, bold=True, anchor="center")
         self.artist = panel.label(row, "", 20, 210, 340, 22, 15, color=MUTED, anchor="center")
         self.icons = {
-            (name, enabled): ImageTk.PhotoImage(transport_icon(name, panel.px(47), enabled))
+            (name, enabled): ImageTk.PhotoImage(
+                transport_icon(name, panel.px(44), enabled, panel.color(INK))
+            )
             for name in ("play", "pause", "next", "previous")
             for enabled in (False, True)
         }
@@ -105,19 +110,25 @@ class MiniPlayer:
             button = tk.Button(
                 row,
                 command=lambda a=action: self.press(a),
-                bg=WHITE,
-                activebackground=MINT,
+                bg=self.surface,
+                activebackground=panel.color(MINT),
                 relief="flat",
                 overrelief="flat",
                 borderwidth=0,
                 highlightthickness=1,
                 highlightcolor=ACCENT,
-                highlightbackground=WHITE,
+                highlightbackground=self.surface,
                 takefocus=True,
                 padx=0,
                 pady=0,
             )
             self.buttons[action] = button
+        self.line = tk.Canvas(row, bg=self.surface, highlightthickness=0, bd=0, takefocus=False)
+        self.line.bind("<Button-1>", lambda event: self.seek(event.x / max(1, self.line.winfo_width())))
+        for key, delta in (("<Left>", -10), ("<Right>", 10)):
+            self.line.bind(key, lambda _, d=delta: self.seek(delta=d))
+        self.elapsed = panel.label(row, "", 16, 231, 54, 17, 11, color=MUTED, anchor="center")
+        self.end = panel.label(row, "", 310, 231, 54, 17, 11, color=MUTED, anchor="center")
         self.note = panel.label(row, "", 20, 245, 340, 30, 14, color=MUTED, anchor="center")
         self.note.place_forget()
         self.panel = panel
@@ -140,7 +151,9 @@ class MiniPlayer:
             self.art = status.artwork
             self.png = None
             self.photo = None
-            self.cover.configure(image=self.placeholder)
+            if not self.art:
+                self.current = self.base
+                self.cover.configure(image=self.placeholder)
             self._load_art()
         if status.state == PlaybackState.IDLE:
             self.message = ""
@@ -155,27 +168,89 @@ class MiniPlayer:
         def prepare():
             if result := prepare_cover(data, self.size):
                 image, png = result
-                return album_scene(image, *self.dimensions), png
+                return album_scene(image, *self.dimensions, self.surface), png
             return None
 
         def ready(future):
+            if not self.cover.winfo_exists():
+                return
             self.loading = False
             if self.art is not data:
                 self._load_art()
                 return
             if not future.cancelled() and not future.exception() and (result := future.result()):
                 image, self.png = result
-                self.photo = ImageTk.PhotoImage(image)
-                self.cover.configure(image=self.photo)
+                old = self.current
+
+                def fade(step):
+                    if self.art is not data or not self.cover.winfo_exists():
+                        return
+                    self.current = Image.blend(old, image, step / 8) if step < 8 else image
+                    self.photo = ImageTk.PhotoImage(self.current)
+                    self.cover.configure(image=self.photo)
+                    if step < 8:
+                        self.cover.after(22, fade, step + 1)
+
+                fade(1 if self.cover.winfo_viewable() else 8)
+            else:
+                self.cover.configure(image=self.placeholder)
 
         self.app._submit(asyncio.to_thread(prepare), ready)
+
+    def progress(self, session, available):
+        at, total = session.progress() if session and hasattr(session, "progress") else (0, 0)
+        if not total:
+            for w in (self.line, self.elapsed, self.end):
+                w.place_forget()
+            return False
+
+        def stamp(value):
+            return f"{int(value) // 60}:{int(value) % 60:02d}"
+
+        p = self.panel
+        for widget, x, value in ((self.elapsed, 16, at), (self.end, 310, total)):
+            widget.configure(text=stamp(value))
+            p.place(widget, x, 231, 54, 17)
+        p.place(self.line, 72, 232, 236, 16)
+        enabled = "seek" in available
+        self.line.configure(takefocus=enabled, cursor="hand2" if enabled else "")
+        self.line.delete("all")
+        for end, color in ((236, MINT), (236 * at / total, ACCENT)):
+            self.line.create_line(0, p.px(8), p.px(end), p.px(8), fill=p.color(color), width=p.px(4))
+        return True
+
+    def seek(self, fraction=None, delta=0):
+        session = self.app.engine.server.active_session
+        if not session or self.busy or "seek" not in session.controls(False):
+            return
+        at, total = session.progress()
+        to = at + delta if fraction is None else total * fraction
+        self.busy = True
+
+        def done(result):
+            self.busy = False
+            if session is self.app.engine.server.active_session and (
+                result.cancelled() or result.exception() or not result.result()
+            ):
+                self.message = "Seek on your iPhone"
+
+        self.app._submit(session.seek(max(0, min(total, to))), done)
 
     def refresh_controls(self):
         engine = self.app.engine
         session = engine.server.active_session
         paused = engine.status.state == PlaybackState.PAUSED
         available = session.controls(paused) if session else {}
-        state = (session, paused, available, self.busy, self.message, self.app.config.speaker_name)
+        timeline = self.progress(session, available) if self.panel.root.winfo_viewable() else False
+        state = (
+            session,
+            timeline,
+            paused,
+            available,
+            self.busy,
+            self.message,
+            self.app.config.speaker_name,
+        )
         if self.last_controls == state:
             return
         self.last_controls = state
@@ -183,7 +258,7 @@ class MiniPlayer:
             if not available:
                 button.place_forget()
                 continue
-            self.panel.place(button, 95 + 68 * i, 235, 54, 54)
+            self.panel.place(button, 95 + 68 * i, 247 if timeline else 235, 54, 50)
             action = ("play" if paused else "pause") if key == "toggle" else key
             enabled = key in available and not self.busy
             button.configure(
@@ -194,14 +269,14 @@ class MiniPlayer:
             )
         if not available:
             self.note.configure(text="Use the playback controls on your iPhone")
-            self.panel.place(self.note, 20, 245, 340, 30)
+            self.panel.place(self.note, 20, 255 if timeline else 245, 340, 30)
             self.note.lift()
         else:
             self.note.place_forget()
         if self.message:
             self.artist.configure(text=self.message, fg="#925004")
         else:
-            self.artist.configure(text=self.artist_text, fg=MUTED)
+            self.artist.configure(text=self.artist_text, fg=self.panel.color(MUTED))
 
     def press(self, action):
         engine = self.app.engine
@@ -219,6 +294,7 @@ class MiniPlayer:
                 future.cancelled() or future.exception() or not future.result()
             ):
                 self.message = "Use controls on iPhone"
-            self.refresh_controls()
+            if self.cover.winfo_exists():
+                self.refresh_controls()
 
         self.app._submit(session.send_control(action, paused), done)

@@ -13,7 +13,7 @@ from zeroconf.asyncio import AsyncServiceInfo, AsyncZeroconf
 from ..crypto import SecureChannel
 from ..crypto.keys import event_channel_keys
 
-COMMANDS = {"play": 0, "pause": 1, "toggle": 2, "next": 4, "previous": 5}
+COMMANDS = {"play": 0, "pause": 1, "toggle": 2, "next": 4, "previous": 5, "seek": 45}
 _CLASSIC = {"toggle": "playpause", "next": "nextitem", "previous": "previtem"}
 
 
@@ -47,12 +47,17 @@ class EventRemote:
         self.sequence = 0
         self.pending: asyncio.Future[bool] | None = None
 
-    async def send(self, command: int) -> bool:
+    async def send(self, command: int, position: float | None = None) -> bool:
         if self.writer.is_closing() or self.pending is not None:
             return False
         self.sequence += 1
+        message_body = {"type": "sendMediaRemoteCommand", "modernMediaRemoteCommand": command}
+        if position is not None:
+            message_body["modernMediaRemoteCommandOptions"] = {
+                "kMRMediaRemoteOptionPlaybackPosition": position
+            }
         body = plistlib.dumps(
-            {"type": "sendMediaRemoteCommand", "modernMediaRemoteCommand": command},
+            message_body,
             fmt=plistlib.FMT_BINARY,
         )
         message = (

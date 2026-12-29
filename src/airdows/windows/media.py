@@ -88,7 +88,11 @@ class WindowsMedia:
         engine = self.app.engine
         state = engine.status
         owner = engine.server.active_session
-        if not owner or state.state == PlaybackState.IDLE:
+        if (
+            not owner
+            or state.state == PlaybackState.IDLE
+            or getattr(getattr(self.app, "config", None), "private_listening", False) is True
+        ):
             if self.owner is not None:
                 self._clear()
             self.failed = False

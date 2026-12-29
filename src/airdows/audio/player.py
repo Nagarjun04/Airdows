@@ -13,6 +13,7 @@ import numpy as np
 import sounddevice as sd
 
 from ..protocol.timing import PlaybackClock, PtpClockService
+from .effects import Equalizer
 from .quality import AudioQuality
 
 log = logging.getLogger("airdows.audio.player")
@@ -190,6 +191,55 @@ class AudioPlayer:
         self._started = False
         self._paused = False
 
+        self.levels = (0,) * 10
+        self.eq = Equalizer(self._sample_rate, self.levels)
+        self.mode = "Standard"
+        self.channel = "Stereo"
+        self.exclusive = self.exclusive_active = False
+        self.visualizer = False
+        self.samples = None
+        self.extra_ms = self.underruns = 0
+        self._last_adjust = 0
+        self.peer_ms = 0.0
+        self.peer_timeline = 0
+        self.timeline = 0
+        self.dac_ms = 0.0
+
+    def configure(self, config):
+        levels = tuple(config.eq_db)
+        if levels != self.levels:
+            self.levels = levels
+            self.eq = Equalizer(self._sample_rate, levels)
+        self.exclusive = config.exclusive
+        self.mode = config.buffer_mode
+        self.channel = config.channel
+        self.visualizer = config.visualizer
+        if not self.visualizer:
+            self.samples = None
+        self.set_master_volume(config.master_volume)
+        self.set_latency_offset_ms(config.latency_offset_ms)
+
+    def stats(self):
+        with self._lock:
+            return {
+                "output_hz": self._sample_rate if self._started else None,
+                "exclusive": self.exclusive_active,
+                "queued_ms": round(self._queued_frames * 1000 / self._sample_rate, 1),
+                "buffer_ms": round(self._target_prebuffer_frames() * 1000 / self._sample_rate),
+                "dac_ms": round(self.dac_ms, 2),
+                "underruns": self.underruns,
+                "sync": self.sync_active,
+                "error_ms": round(self._filtered_error * 1000 / self._sample_rate, 3)
+                if self.sync_active
+                else None,
+            }
+
+    def _underrun(self, now):
+        self.underruns += 1
+        if self.mode == "Adaptive":
+            self.extra_ms = min(320, self.extra_ms + 40)
+            self._last_adjust = now
+
     @property
     def sample_rate(self) -> int:
         return self._sample_rate
@@ -223,6 +273,7 @@ class AudioPlayer:
     def start(self, preferred_rate: int = 44100) -> int:
         """Prefer the Windows device mix rate and resample decoded audio to match."""
         self.stop()
+        self.underruns = self.extra_ms = 0
         errors = []
         for device_idx, default_rate in _output_candidates(self.device_name):
             rate = self._open_device(device_idx, default_rate, preferred_rate, errors)
@@ -240,7 +291,13 @@ class AudioPlayer:
     def _open_device(
         self, device_idx: int | None, default_rate: int, preferred_rate: int, errors: list[str]
     ) -> int | None:
-        for candidate_rate in dict.fromkeys((default_rate, preferred_rate, 48000, 44100)):
+        attempts = []
+        if self.exclusive and device_idx is not None:
+            api = sd.query_devices(device_idx)["hostapi"]
+            if "wasapi" in sd.query_hostapis(api)["name"].lower():
+                attempts.extend((r, True) for r in dict.fromkeys((preferred_rate, default_rate)))
+        attempts.extend((r, False) for r in dict.fromkeys((default_rate, preferred_rate, 48000, 44100)))
+        for candidate_rate, exclusive in attempts:
             stream = None
             try:
                 stream = sd.OutputStream(
@@ -251,6 +308,7 @@ class AudioPlayer:
                     blocksize=_BLOCK_SIZE,
                     latency="low",
                     callback=self._audio_callback,
+                    **({"extra_settings": sd.WasapiSettings(exclusive=True)} if exclusive else {}),
                 )
                 stream.start()
                 self._stream = stream
@@ -258,6 +316,9 @@ class AudioPlayer:
                 self._output_latency = latency if isinstance(latency, (int, float)) else 0.0
                 self._sample_rate = round(stream.samplerate)
                 self._fade = self._gain_ramp(self._sample_rate)
+                self.eq = Equalizer(self._sample_rate, self.levels)
+                self.exclusive_active = exclusive
+                self.dac_ms = 1000 * self._output_latency
                 self._started = True
                 self._prebuffering = True
                 log.info(
@@ -301,6 +362,7 @@ class AudioPlayer:
         """Queue decoded float32 stereo PCM frames for playback."""
         if pcm.size == 0:
             return
+        pcm = self.eq.process(pcm)
         max_frames = int(self._sample_rate * (2.5 + self.latency_offset_ms / 1000))
         with self._lock:
             if not self._queue:
@@ -316,6 +378,9 @@ class AudioPlayer:
         """Drop all queued audio immediately (e.g., on seek or track skip)."""
         with self._lock:
             self._queue.clear()
+            self.samples = None
+            self.peer_ms = self.timeline = self.peer_timeline = 0
+            self.eq.history.fill(0)
             self.playing_quality = None
             self._nudge = 0
             self._filtered_error = 0.0
@@ -328,6 +393,8 @@ class AudioPlayer:
     def stop(self) -> None:
         """Close the WASAPI stream and clear buffers."""
         self.flush()
+        self.exclusive_active = False
+        self.dac_ms = 0.0
         self._started = False
         self._paused = False
         if self._stream is not None:
@@ -338,7 +405,10 @@ class AudioPlayer:
             self._stream = None
 
     def _target_prebuffer_frames(self) -> int:
-        total_ms = min(2000, self.buffer_ms + self.latency_offset_ms)
+        base = 55 if self.mode == "Low latency" else self.buffer_ms
+        total_ms = min(
+            2000, base + (self.extra_ms if self.mode == "Adaptive" else 0) + self.latency_offset_ms
+        )
         return int(self._sample_rate * (total_ms / 1000.0))
 
     @staticmethod
@@ -399,7 +469,11 @@ class AudioPlayer:
             reported = time_info.outputBufferDacTime - time_info.currentTime
             if 0 < reported < 1:
                 latency = reported
-        seconds = (deadline - now_ns) / 1e9 + self.latency_offset_ms / 1000 - latency
+        self.dac_ms = latency * 1000
+        anchor = getattr(head.clock, "anchor", None)
+        self.timeline = anchor[2] if isinstance(anchor, tuple) else 0
+        correction = self.peer_ms if self.timeline and self.timeline == self.peer_timeline else 0
+        seconds = (deadline - now_ns) / 1e9 + (self.latency_offset_ms + correction) / 1000 - latency
         if abs(seconds) > 8:
             # Incompatible timebase or a seek without a replacement anchor.
             return None
@@ -409,11 +483,17 @@ class AudioPlayer:
         now = time.monotonic_ns()
         outdata.fill(0.0)
         with self._lock:
+            if self.mode == "Adaptive" and self.extra_ms and now - self._last_adjust > 20_000_000_000:
+                self.extra_ms = max(0, self.extra_ms - 10)
+                self._last_adjust = now
             if self._prebuffering:
                 self.playing_quality = None
             if self._paused or not self._queue:
                 self.playing_quality = None
+                self.samples = None
                 if not self._queue:
+                    if not self._prebuffering and not self._paused:
+                        self._underrun(now)
                     self._prebuffering = True
                     self.sync_active = False
                 return
@@ -476,4 +556,11 @@ class AudioPlayer:
                 _correct_drift(source, target)
             elif self._read(count, target) < count:
                 self._prebuffering = True
+                self._underrun(now)
+            if self.channel == "Left":
+                target[:, 1] = target[:, 0]
+            elif self.channel == "Right":
+                target[:, 0] = target[:, 1]
             self._apply_gain(target)
+            if self.visualizer:
+                self.samples = outdata.copy()

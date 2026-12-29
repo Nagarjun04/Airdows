@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import math
 import plistlib
@@ -223,11 +224,48 @@ class AirPlayControlSession:
         self._active_stream_cfg: AudioStreamConfig | None = None
         self._stream_id: int | None = None
         self.last_packet_at = 0.0
+        self.approved = False
+        self._progress = (0.0, 0.0, 0.0)
+        self._playing = True
+        self.last_sequence = None
+        self.udp_gaps = None
         self._bg_tasks: list[asyncio.Task] = []
 
     @property
     def has_audio(self) -> bool:
         return self._active_stream_cfg is not None
+
+    def fingerprint(self):
+        pair = self._pair_verify
+        if not (self.require_pin and self.secure and pair and pair.completed and pair.verified_key):
+            return None
+        return hashlib.sha256(pair.verified_key).hexdigest()
+
+    def progress(self):
+        elapsed, duration, since = self._progress
+        if self._playing and since:
+            elapsed += max(0, time.monotonic() - since)
+        return min(duration, elapsed), duration
+
+    def _set_progress(self, elapsed, duration):
+        with contextlib.suppress(ValueError, TypeError, OverflowError):
+            elapsed, duration = float(elapsed), float(duration)
+            if 0 <= elapsed <= duration and 0 < duration <= 86400:
+                self._progress = (elapsed, duration, time.monotonic())
+
+    def _set_playing(self, playing):
+        if self._playing != playing:
+            self._set_progress(*self.progress())
+            self._playing = playing
+
+    async def seek(self, position):
+        _, duration = self.progress()
+        if not self._remote or "seek" not in self.controls(False) or not 0 <= position <= duration:
+            return False
+        if await self._remote.send(COMMANDS["seek"], float(position)):
+            self._set_progress(position, duration)
+            return True
+        return False
 
     def controls(self, paused: bool) -> dict[str, int]:
         if not self.has_audio:
@@ -235,6 +273,8 @@ class AirPlayControlSession:
         if self._remote:
             enabled = self._enabled
             available = {k: v for k, v in COMMANDS.items() if enabled is None or v in enabled}
+            if enabled is None or not self._progress[1]:
+                available.pop("seek", None)
             if "toggle" not in available:
                 action = "play" if paused else "pause"
                 if action in available:
@@ -246,7 +286,7 @@ class AirPlayControlSession:
 
     async def send_control(self, action: str, paused: bool) -> bool:
         command = self.controls(paused).get(action)
-        if command is None:
+        if command is None or action == "seek":
             return False
         if self._remote:
             return await self._remote.send(command)
@@ -260,6 +300,13 @@ class AirPlayControlSession:
 
     def _deliver(self, packet: AudioPacket, cfg: AudioStreamConfig) -> None:
         if self._active_stream_cfg is cfg:
+            if cfg.stream_type == STREAM_TYPE_REALTIME:
+                self._set_playing(True)
+                if self.last_sequence is not None:
+                    gap = (packet.sequence - self.last_sequence - 1) & 0xFFFF
+                    if gap < 32768:
+                        self.udp_gaps = (self.udp_gaps or 0) + gap
+                self.last_sequence = packet.sequence
             self.last_packet_at = time.monotonic()
             self.callbacks.on_audio_packet(packet, cfg)
 
@@ -321,6 +368,7 @@ class AirPlayControlSession:
         if method == "SETUP":
             return await self._handle_setup(req)
         if method == "RECORD":
+            self._set_playing(True)
             if self._active_stream_cfg and self._active_stream_cfg.stream_type == STREAM_TYPE_BUFFERED:
                 self.callbacks.on_rate(True)
             return RtspResponse(200, "OK", {"Audio-Latency": "0"})
@@ -334,6 +382,7 @@ class AirPlayControlSession:
                     clock = self._active_stream_cfg.clock
                     if clock:
                         clock.set_rate_anchor(body if playing else {})
+                    self._set_playing(playing)
                     self.callbacks.on_rate(playing)
             else:
                 until = int(body["flushUntilSeq"]) if "flushUntilSeq" in body else None
@@ -345,8 +394,10 @@ class AirPlayControlSession:
                     self.callbacks.on_flush(until)
             return RtspResponse(200, "OK")
         if method == "FLUSH" or uri == "/flush":
+            self.last_sequence = None
             return self._handle_flush(req)
         if method == "PAUSE":
+            self._set_playing(False)
             self.callbacks.on_pause()
             return RtspResponse(200, "OK")
         if method == "TEARDOWN":
@@ -725,6 +776,13 @@ class AirPlayControlSession:
         if "text/parameters" in ct or req.body.startswith((b"volume:", b"progress:")):
             text = req.body.decode("utf-8", errors="replace")
             for line in text.splitlines():
+                if line.lower().startswith("progress:") and self._active_stream_cfg:
+                    with contextlib.suppress(ValueError, ZeroDivisionError):
+                        start, current, end = map(int, line.split(":", 1)[1].split("/"))
+                        rate = self._active_stream_cfg.sample_rate
+                        self._set_progress(
+                            ((current - start) & 0xFFFFFFFF) / rate, ((end - start) & 0xFFFFFFFF) / rate
+                        )
                 if line.lower().startswith("volume:"):
                     try:
                         volume = float(line.split(":", 1)[1].strip())
@@ -759,6 +817,7 @@ class AirPlayControlSession:
         previous = self._metadata
         if incoming.title and previous.title and previous.title != incoming.title:
             previous = TrackMetadata()
+            self._progress = (0.0, 0.0, 0.0)
         self._metadata = TrackMetadata(
             title=incoming.title or previous.title,
             artist=incoming.artist or previous.artist,
@@ -794,12 +853,20 @@ class AirPlayControlSession:
                             artwork_mime=label("ArtworkMIMEType"),
                         )
                     )
+                    if prefix + "ElapsedTime" in info or prefix + "Duration" in info:
+                        at, total = self.progress()
+                        self._set_progress(
+                            info.get(prefix + "ElapsedTime", at), info.get(prefix + "Duration", total)
+                        )
         return RtspResponse(200, "OK")
 
     async def _begin_audio(self, server, cfg: AudioStreamConfig, stream_id: int) -> None:
         self._audio_servers.append(server)
         self._active_stream_cfg = cfg
         self._stream_id = stream_id
+        self._set_playing(True)
+        self.last_sequence = None
+        self.udp_gaps = 0 if cfg.stream_type == STREAM_TYPE_REALTIME else None
         try:
             self.callbacks.on_session_start(self._client_name, cfg)
             if self._metadata != TrackMetadata():
@@ -822,6 +889,7 @@ class AirPlayControlSession:
             self._active_stream_cfg = None
             self._metadata = TrackMetadata()
             self._stream_id = None
+            self._progress = (0.0, 0.0, 0.0)
             self.callbacks.on_session_end()
 
     async def close(self) -> None:

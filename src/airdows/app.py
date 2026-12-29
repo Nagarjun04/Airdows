@@ -16,8 +16,9 @@ from .protocol import (
     ReceiverCallbacks,
     TrackMetadata,
 )
+from .protocol.rooms import RoomLink
 from .protocol.session import STREAM_TYPE_BUFFERED, STREAM_TYPE_REALTIME, buffered_format
-from .windows.volume import VolumeLink
+from .windows.volume import VolumeLink, scalar_to_airplay
 
 log = logging.getLogger("airdows.app")
 
@@ -61,6 +62,7 @@ class AirdowsEngine:
             latency_offset_ms=config.latency_offset_ms,
             master_volume=config.master_volume,
         )
+        self.player.configure(config)
         self._decoder_lock = threading.Lock()
         self._decoder: AudioDecoder | None = None
         self._active_cfg: AudioStreamConfig | None = None
@@ -81,6 +83,51 @@ class AirdowsEngine:
             on_pin_requested=self._on_pin_requested,
         )
         self.server = AirPlayServer(config, callbacks=callbacks)
+        self.server.rooms = RoomLink(config, self.player)
+        self.server.on_poll = self.check_headphones
+        self._headphones = None
+
+    def check_headphones(self):
+        if not self.config.follow_headphones:
+            if self._headphones:
+                self.switch_output_device(self.config.output_device, temporary=True)
+                self._headphones = None
+            return
+        from pycaw.pycaw import AudioUtilities
+
+        from .audio import list_wasapi_output_devices
+
+        name = AudioUtilities.GetSpeakers().FriendlyName
+        is_headset = any(
+            k in name.casefold()
+            for k in ("headphone", "headset", "earbud", "airpods", "earphone", "buds")
+        )
+        target = (
+            name if is_headset and any(d.name == name for d in list_wasapi_output_devices()) else None
+        )
+        if target != self._headphones:
+            self.switch_output_device(target or self.config.output_device, temporary=True)
+            self._headphones = target
+            self._notify()
+
+    def diagnostics(self):
+        from . import __version__
+
+        q = self.player.playing_quality
+        session = self.server.active_session
+        return {
+            "version": __version__,
+            **self.player.stats(),
+            "input_hz": q.sample_rate if q else None,
+            "resampling": q.sample_rate != self.player.sample_rate if q else None,
+            "udp_gaps": session.udp_gaps if session else None,
+            "peer_rtt_ms": self.server.rooms.rtt,
+            "calibrated": self.server.rooms.matched,
+            "buffer_mode": self.config.buffer_mode,
+            "channel": self.config.channel,
+            "timing": "PTP" if self.server.ptp_available else "NTP",
+            "eq_active": any(self.config.eq_db),
+        }
 
     def _notify(self) -> None:
         if self.on_status_change is not None:
@@ -143,7 +190,11 @@ class AirdowsEngine:
         if self.volume_link is None:
             return
         self.volume_link.end()
-        if self.config.link_windows_volume and self._active_cfg is not None:
+        if (
+            self.config.link_windows_volume
+            and self._active_cfg is not None
+            and self.player.exclusive_active is not True
+        ):
             try:
                 name = self.player.active_output_name()
             except Exception:
@@ -163,13 +214,19 @@ class AirdowsEngine:
         self._bind_volume()
 
     def read_volume(self) -> float | None:
-        if self.volume_link is not None and self.config.link_windows_volume:
+        if (
+            self.volume_link is not None
+            and self.config.link_windows_volume
+            and self.player.exclusive_active is not True
+        ):
             return self.volume_link.read(self.config.output_device, idle=self._active_cfg is None)
         return None
 
     def _on_volume(self, volume_db: float) -> None:
         if self._active_cfg is None:
             return
+        if self.config.volume_limit < 100:
+            volume_db = min(volume_db, scalar_to_airplay(self.config.volume_limit / 100))
         if (
             self.config.link_windows_volume
             and self.volume_link
@@ -225,7 +282,7 @@ class AirdowsEngine:
     def _on_pin_requested(self, pin: str) -> None:
         log.info("AirPlay PIN requested")
 
-    def switch_output_device(self, device_name: str | None) -> None:
+    def switch_output_device(self, device_name: str | None, *, temporary=False) -> None:
         with self._decoder_lock:
             try:
                 new_rate = self.player.switch_device(device_name)
@@ -235,6 +292,9 @@ class AirdowsEngine:
                 self._decoder = AudioDecoder(self._decoder.cfg, target_sample_rate=new_rate)
                 if self._active_cfg.stream_type == STREAM_TYPE_BUFFERED:
                     self.player.set_paused(self.status.state == PlaybackState.PAUSED)
+        if temporary:
+            return
+        self._headphones = None
         self.config.output_device = device_name
         self.config.save()
 

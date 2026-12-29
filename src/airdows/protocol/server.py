@@ -9,6 +9,7 @@ import time
 
 from ..config import AirdowsConfig, QualityMode
 from ..discovery import AirPlayAdvertiser, ReceiverDescriptor, detect_local_ipv4_addresses
+from ..windows.access import network_id, unlocked
 from ..windows.hotspot import is_iphone_hotspot
 from .rtsp import RtspMessageParser, RtspRequest, RtspResponse
 from .session import AirPlayControlSession, ReceiverCallbacks
@@ -43,6 +44,13 @@ class AirPlayServer:
         self._setup_lock = asyncio.Lock()
         self._monitor: asyncio.Task | None = None
         self._running = False
+        self._sessions = {}
+        self.rooms = None
+        self.on_poll = None
+        self.approve = None
+        self.blocked = ""
+        self._allowed_ip = None
+        self._access_task = None
 
     def build_descriptor(self) -> ReceiverDescriptor:
         """Build the live AirPlay/RAOP service descriptor from current config."""
@@ -80,8 +88,8 @@ class AirPlayServer:
 
         await self._refresh_network()
         self._running = True
-        if self.config.bind_address == "0.0.0.0":
-            self._monitor = asyncio.create_task(self._monitor_network())
+        self._monitor = asyncio.create_task(self._monitor_network())
+        self._access_task = asyncio.create_task(self._monitor_lock())
         log.info("Airdows listening on port %d", bound_port)
         return bound_port
 
@@ -102,6 +110,37 @@ class AirPlayServer:
         async with self._network_lock:
             addresses, hotspot = await asyncio.to_thread(_network_snapshot, self.config.bind_address)
             self.on_hotspot = hotspot
+            trusted = True
+            if self.config.trusted_only:
+                profile = await asyncio.to_thread(network_id, addresses[0])
+                trusted = bool(profile and profile in self.config.trusted_networks)
+            self.blocked = (
+                "Locked"
+                if self.config.lock_receiver and not unlocked()
+                else "Untrusted network"
+                if not trusted
+                else ""
+            )
+            self._allowed_ip = addresses[0] if trusted else None
+            for writer in list(self._clients):
+                local = writer.get_extra_info("sockname")
+                if self.blocked or (
+                    self.config.trusted_only and (not local or local[0] != self._allowed_ip)
+                ):
+                    self._drop(writer)
+            if self.blocked:
+                self._published = None
+                if self.rooms:
+                    self.rooms.reset()
+                if self._advertiser:
+                    await self._advertiser.stop()
+                    self._advertiser = None
+                if self._ptp:
+                    await self._ptp.stop()
+                    self._ptp = None
+                return
+            if self.config.trusted_only:
+                addresses = addresses[:1]
             previous = self._published
             if previous is None or previous[:2] != (addresses, hotspot):
                 self._retry_ptp_at = 0.0
@@ -144,12 +183,62 @@ class AirPlayServer:
                 " (iPhone hotspot)" if hotspot else "",
             )
 
+    def _drop(self, writer):
+        task = self._clients.get(writer)
+        writer.close()
+        if task and not task.cancelling():
+            task.cancel()
+
+    async def disconnect(self, all_clients=False):
+        tasks = []
+        for session, writer in list(self._sessions.items()):
+            if all_clients or session is self._owner:
+                tasks.append(self._clients[writer])
+                self._drop(writer)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def change_access(self, **options):
+        if options.get("require_pin") and self.config.quality_mode == QualityMode.CLASSIC:
+            raise ValueError("Choose Automatic or Prefer Lossless before setting a PIN.")
+        if options.get("require_pin"):
+            code = options.get("pin_code", "")
+            if len(code) != 4 or not code.isascii() or not code.isdigit() or code == "3939":
+                raise ValueError("Enter four digits. 3939 is reserved for open playback.")
+        if options.pop("forget", False) or "require_pin" in options:
+            self.credentials.clear()
+            self.config.credentials.clear()
+            self.config.trusted_controllers.clear()
+        for key, value in options.items():
+            setattr(self.config, key, value)
+        self._allowed_ip = None
+        self.blocked = "Updating access"
+        await self.disconnect(True)
+        self.config.save()
+        await self._refresh_network(force=True)
+
+    async def _monitor_lock(self):
+        while self._running:
+            await asyncio.sleep(1)
+            if self.config.lock_receiver and (self.blocked == "Locked") == unlocked():
+                if self.blocked != "Locked":
+                    self.blocked = "Locked"
+                    await self.disconnect(True)
+                try:
+                    await self._refresh_network()
+                except Exception:
+                    log.exception("Unable to update lock status")
+
     async def _monitor_network(self) -> None:
         """Re-register the receiver after a Wi-Fi change or coming out of sleep."""
         while self._running:
             await asyncio.sleep(5)
             try:
                 await self._refresh_network()
+                if self.rooms and not self.blocked:
+                    await self.rooms.poll(self.address)
+                if self.on_poll:
+                    self.on_poll()
             except Exception:
                 log.exception("Could not refresh discovery. Will retry.")
 
@@ -191,6 +280,11 @@ class AirPlayServer:
     async def stop(self) -> None:
         """Gracefully close sessions, TCP server, mDNS, and PTP."""
         self._running = False
+        if self._access_task is not None:
+            self._access_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._access_task
+            self._access_task = None
         if self._monitor is not None:
             self._monitor.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -199,8 +293,8 @@ class AirPlayServer:
         if self._tcp_server is not None:
             self._tcp_server.close()
         tasks = list(self._clients.values())
-        for writer in self._clients:
-            writer.close()
+        for writer in list(self._clients):
+            self._drop(writer)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -229,6 +323,14 @@ class AirPlayServer:
     async def _dispatch(self, session: AirPlayControlSession, req: RtspRequest) -> RtspResponse:
         """Only the session that opened the stream can control the shared player."""
         method = req.method.upper()
+        if (
+            self.blocked
+            or (self.config.trusted_only and session.local_ip != self._allowed_ip)
+            or (self.config.lock_receiver and not unlocked())
+        ):
+            return RtspResponse(403, "Forbidden", {"Connection": "close"})
+        if method == "GET" and req.uri == "/airdows/sync" and self.rooms:
+            return self.rooms.response(session)
         if method == "SETUP":
             async with self._setup_lock:
                 if self.config.quality_mode == QualityMode.CLASSIC and (
@@ -237,6 +339,27 @@ class AirPlayServer:
                     return RtspResponse(461, "Unsupported Transport")
                 if self._owner not in (None, session):
                     return RtspResponse(453, "Not Enough Bandwidth")
+                if self.config.require_pin and not session.secure:
+                    return RtspResponse(403, "Forbidden")
+                if self.config.trusted_only and not session.approved:
+                    profile = await asyncio.to_thread(network_id, session.local_ip)
+                    if not profile or profile not in self.config.trusted_networks:
+                        return RtspResponse(403, "Forbidden", {"Connection": "close"})
+                if self.config.ask_before_play and not session.approved:
+                    key = session.fingerprint()
+                    if not key or key not in self.config.trusted_controllers:
+                        choice = None
+                        if self.approve:
+                            with contextlib.suppress(TimeoutError):
+                                choice = await asyncio.wait_for(
+                                    self.approve(session.peer_ip, bool(key)), 18
+                                )
+                        if choice not in ("once", "trust") or self.blocked:
+                            return RtspResponse(403, "Forbidden", {"Connection": "close"})
+                        if choice == "trust" and key:
+                            self.config.trusted_controllers.append(key)
+                            self.config.save()
+                    session.approved = True
                 # A connection can outlive an advertisement or timing change.
                 session.ptp = self._ptp if self.ptp_available else None
                 try:
@@ -245,8 +368,10 @@ class AirPlayServer:
                     self._owner = session if session.has_audio else None
         if method == "TEARDOWN":
             response = await session.handle(req)
-            if self._owner is session and not session.has_audio:
-                self._owner = None
+            if not session.has_audio:
+                session.approved = False
+                if self._owner is session:
+                    self._owner = None
             return response
         if self._owner not in (None, session) and (
             method in ("SET_PARAMETER", "PAUSE", "FLUSH", "FLUSHBUFFERED", "SETRATEANCHORTIME")
@@ -269,6 +394,9 @@ class AirPlayServer:
             or self._tcp_server is None
             or not self._tcp_server.is_serving()
             or len(self._clients) >= 24
+            or self.blocked
+            or (self.config.trusted_only and self._allowed_ip != local_ip)
+            or (self.config.lock_receiver and not unlocked())
         ):
             writer.close()
             return
@@ -288,6 +416,7 @@ class AirPlayServer:
             local_ip=local_ip,
             peer_ip=peer_ip,
         )
+        self._sessions[session] = writer
         parser = RtspMessageParser()
         secure = None
 
@@ -301,9 +430,12 @@ class AirPlayServer:
                     break
                 if not data:
                     break
+                chunks_from_plaintext = secure is None
                 chunks = [data] if secure is None else secure.feed(data)
                 for chunk in chunks:
                     for req in parser.feed(chunk):
+                        if secure is not None and chunks_from_plaintext:
+                            return
                         try:
                             resp = await self._dispatch(session, req)
                         except (ValueError, OverflowError, TypeError, KeyError, IndexError):
@@ -325,6 +457,7 @@ class AirPlayServer:
 
                         if secure is None and session.secure is not None:
                             secure = session.secure
+                            parser = RtspMessageParser()
                         if resp.headers.get("Connection") == "close":
                             return
         except (ConnectionError, asyncio.IncompleteReadError, TimeoutError, ValueError):
@@ -337,6 +470,7 @@ class AirPlayServer:
             finally:
                 if self._owner is session:
                     self._owner = None
+                self._sessions.pop(session, None)
                 self._clients.pop(writer, None)
                 writer.close()
                 with contextlib.suppress(Exception):

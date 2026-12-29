@@ -11,7 +11,20 @@ Use [GitHub's private reporting form](https://github.com/Nagarjun04/Airdows/secu
 - The Safari connectivity check is a plain HTTP reachability test on the control port. A successful check says nothing about who is allowed to play audio.
 - The optional firewall action requests elevation. It creates or replaces the `Airdows-TCP` and `Airdows-UDP` rules for the local subnet on the Windows Private profile. The standalone build scopes the rules to its executable. When running from Python, the rules can apply to other programs using the same interpreter. See [the exact rule definitions](src/airdows/windows/firewall.py).
 
+## Optional controls in 0.8.0
+
+Open **Settings → More settings → Access**. Admission changes disconnect active senders.
+
+- **Ask before playback** holds new playback setup for approval. Requests expire after 18 seconds. The address is for recognition only. **Trust device** appears only after a PIN-protected session verifies a paired controller key. Some senders only support one-time approval. Changing PIN settings clears pairings. Classic Lossless is unavailable with PIN protection.
+- **Trust current network** saves a fingerprint of the active Windows network profile. Enable **Receive only on trusted networks** to enforce the list. Unknown profiles are blocked. Network or lock changes can take several seconds to detect. Keep Windows Firewall enabled and use trusted networks. Control socket binding is unchanged.
+- **Stop receiving when Windows locks** checks the current Windows session, stops advertising and drops playback. The phone may need to reselect the speaker after unlocking.
+- **Private listening** clears the Windows media session and suppresses new notifications and tray track details. It keeps the local player visible when opened. It cannot erase older Windows notifications.
+- **Reference** opts into a read-only HTTP timing response on the existing control port for directly connected private IPv4 peers, even with PIN protection. It exposes an estimated delay and a hash of the active timeline ID. **Follow** queries only the configured private peer. These timing reports are unauthenticated. Use Independent on networks where another device could interfere with sync.
+- The optional update checker requests GitHub release metadata over HTTPS using the Windows client. It sends no device settings or track data. No update is downloaded or executed automatically. Profile, donation and release buttons open fixed URLs in your browser.
+
 ## Protect your data
+
+The optional PIN, trusted identifiers, preferences and room details are stored in plain text in the user settings file. Keep this file private.
 
 The Windows media session makes the current title, artist, album and thumbnail available to Windows media controls, including system surfaces outside the tray window. While **Sync iPhone with Windows volume** is enabled, the connected audio sender can change the Windows volume of the active output for all apps. Disable it to keep phone volume changes local to Airdows. Only use Airdows on a trusted network.
 

@@ -27,18 +27,18 @@ def rounded(image: Image.Image, radius: int) -> Image.Image:
     return result
 
 
-def _fade(image):
+def _fade(image, surface=WHITE):
     w, h = image.size
     ramp = Image.linear_gradient("L").resize((w, h))
     mask = ramp.point(lambda n: min(255, max(0, (n - 100) * 1.8)))
-    return Image.composite(Image.new("RGB", image.size, WHITE), image, mask)
+    return Image.composite(Image.new("RGB", image.size, surface), image, mask)
 
 
-def album_scene(cover: Image.Image, width: int, height: int) -> Image.Image:
+def album_scene(cover: Image.Image, width: int, height: int, surface=WHITE) -> Image.Image:
     """Keep the original square thumbnail separate from the UI treatment."""
     small = ImageOps.fit(cover, (96, 48)).filter(ImageFilter.GaussianBlur(12))
-    backdrop = Image.blend(small, Image.new("RGB", small.size, WHITE), 0.60)
-    scene = _fade(backdrop.resize((width, height), Image.Resampling.BICUBIC))
+    backdrop = Image.blend(small, Image.new("RGB", small.size, surface), 0.60)
+    scene = _fade(backdrop.resize((width, height), Image.Resampling.BICUBIC), surface)
     unit = height / 184
     side = round(152 * unit)
     left, top = (width - side) // 2, round(16 * unit)
@@ -52,7 +52,7 @@ def album_scene(cover: Image.Image, width: int, height: int) -> Image.Image:
     # Blend the last few pixels into the white title row.
     fade = round(10 * unit)
     mask = Image.linear_gradient("L").resize((width, fade))
-    scene.paste(WHITE, (0, height - fade, width, height), mask)
+    scene.paste(surface, (0, height - fade, width, height), mask)
     square = rounded(cover.resize((side, side), RESAMPLE), radius)
     scene.paste(square, (left, top), square)
     return rounded_top(scene, round(22 * unit))
@@ -67,6 +67,11 @@ def rounded_top(image, radius):
     return result
 
 
-def speaker_scene(width: int, height: int) -> Image.Image:
+def speaker_scene(width: int, height: int, surface=WHITE) -> Image.Image:
     with Image.open(Path(__file__).with_name("speaker.png")) as speaker:
-        return speaker.resize((width, height), RESAMPLE)
+        image = speaker.resize((width, height), RESAMPLE)
+        if surface != WHITE:
+            ramp = Image.linear_gradient("L").resize(image.size)
+            mask = ramp.point(lambda n: min(255, max(0, (n - 199) * 5)))
+            image.paste(surface, (0, 0, width, height), mask)
+        return image

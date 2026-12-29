@@ -9,11 +9,28 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 
 **[Download Airdows Setup for Windows x64](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.7.0
+## Airdows 0.8.0
 
 <img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
 
 These screenshots use sample data. Open Settings with the sliders button or press **Ctrl + ,**. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
+
+### More settings
+
+Open **Settings → More settings** or right-click the tray icon. For a floating player, use the window icon beside Settings, then choose **Pin** to keep it on top.
+
+| Page | What you can do |
+| --- | --- |
+| Sound | Drag ten EQ bands or choose a preset. Flat bypasses EQ. Boosting a band reserves headroom and can lower overall loudness. Adaptive adds buffering after underruns. Low latency reduces local prebuffering to 55 ms when the sender supplies no usable clock. |
+| Rooms | Save profiles with your output, level, extra delay, stereo channel and clock role. See [two-PC setup](#using-two-pcs). |
+| Player | Choose a theme and speaker icon, favourite outputs or enable track notifications. Headphone following recognizes common headphone names when Windows changes its default output. Some newly attached devices require reopening Airdows. |
+| Access | Approve playback, require a PIN with compatible senders, trust Windows networks, stop receiving on lock or disconnect a sender. Private listening hides tracks from Windows media controls, tray labels and new notifications. |
+| Live | See output mode, resampling, buffer depth, driver latency, underruns, clock error, UDP sequence gaps and reference round trip. Enable the spectrum or export a JSON report without track or device names. |
+| About | Check GitHub manually or at startup, open the author's [GitHub profile](https://github.com/Nagarjun04) or [Buy Me a Coffee](https://buymeacoffee.com/nagarjun4). Installation stays manual. |
+
+The timeline requires sender duration information. Experimental seek is enabled when a compatible remote explicitly offers it. Click the bar or use arrow keys to skip ten seconds. If it does not respond, seek on the phone.
+
+**WASAPI exclusive** tries the incoming rate on the next output open and falls back to shared playback if unavailable. Exclusive playback can prevent other apps using the device and uses Airdows software volume. Start with a low **Speaker level**. **Phone volume limit** caps new phone volume commands. The current Windows volume and manual changes in Windows are unaffected.
 
 ## Install on Windows
 
@@ -111,6 +128,12 @@ The panel shows **Hotspot · NTP** on a matching hotspot. If you previously set 
 Install the same version on both PCs, give them different speaker names and start with **Sync offset** at **0 ms** on both. When your iPhone lets you select both receivers, use the same AirPlay session. **Sender clock active** means Airdows is scheduling playback from the sender’s timing information and compensating for the audio driver’s reported delay. If a matching clock is unavailable, playback uses local buffering.
 
 If you hear an echo, open **Sync offset** on the PC you hear **first**. Increase it by 5 ms at a time, then fine-tune in 1 ms steps. Leave the slower PC at 0 ms. Try built-in or wired speakers while testing. Two-PC sync is experimental and has been tested with simulated clocks. Wireless speakers, different drivers and Wi-Fi conditions can still introduce delay.
+
+### Using two PCs
+
+For a stereo pair, choose **Left** on one PC and **Right** on the other under **More settings → Rooms**. Each PC plays its assigned channel through both of its output channels. Select **Stereo** on both for whole-room playback.
+
+**Independent** is the default. For experimental alignment on a trusted private subnet, choose **Reference** on one PC and **Follow** on the other. Enter the reference IP shown on the first PC. Use the same control port on both. Select both speakers on the iPhone. Airdows cannot create the group for the sender. Follow monitors network round trip and tracks the reference's estimated presentation offset while both PCs share a PTP clock. The adjustment is bounded to −10 through +250 ms. It cannot measure acoustic delay. Start with zero extra delay on the reference and adjust the follower if needed. Return to Independent for separate manual offsets.
 
 ## Troubleshooting
 
