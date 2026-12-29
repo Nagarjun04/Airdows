@@ -44,9 +44,11 @@ if (typeof viewer.showModal === "function") {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       const thumbnail = link.querySelector("img");
+      viewerImage.width = thumbnail.naturalWidth || Number(thumbnail.getAttribute("width"));
+      viewerImage.height = thumbnail.naturalHeight || Number(thumbnail.getAttribute("height"));
       viewerImage.src = thumbnail.src;
       viewerImage.alt = thumbnail.alt;
-      document.querySelector("#viewer-title").textContent = link.closest("figure").querySelector("h3").textContent;
+      document.querySelector("#viewer-title").textContent = link.dataset.title || link.closest("figure").querySelector("h3").textContent;
       viewer.showModal();
     });
   }

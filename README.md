@@ -15,11 +15,13 @@ Resize the player, click the stream badge to see the audio path, or click the tr
 
 For quiet streams, open **EQ & more settings → Sound** to check the Windows mixer level. Open **Studio** to try automatic level matching or compare your tuning with the original at a similar volume. The new sound effects are off by default.
 
-<img src="docs/preview/idle.png" width="32%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="32%" alt="Sample track with artwork, transport controls and stream quality"> <img src="docs/preview/settings.png" width="32%" alt="Speaker, playback, startup and network settings">
+<img src="docs/preview/idle.png" width="36%" alt="Speaker and connection instructions"> <img src="docs/preview/playing.png" width="36%" alt="Sample track with artwork, transport controls and stream quality">
 
 These screenshots use sample data. Open Settings with the sliders button or press **Ctrl + ,**. Press **Esc** to go back, then **Esc** again to hide the window. See the [security review](SECURITY.md#070-development-review) for the checks and remaining risks.
 
 ### More settings
+
+<img src="docs/preview/settings.png" width="48%" alt="General settings for playback, startup and networking"> <img src="docs/preview/studio.png" width="48%" alt="Listening studio and output profile settings">
 
 Choose **EQ & more settings** on the main window, press **Ctrl + E** or right-click the tray icon. For a floating player, use the window icon beside Settings, then choose **Pin** to keep it on top. The compact player has its own **EQ** shortcut.
 
@@ -88,7 +90,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.8.3/airdows-0.8.3-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.9.0/airdows-0.9.0-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -186,7 +188,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.8.3.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.9.0.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
