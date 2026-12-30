@@ -2,7 +2,7 @@
 
 # Airdows
 
-Play audio from your iPhone through your Windows speakers or headphones. Airdows sits in the system tray and appears as a speaker in the iPhone’s AirPlay picker.
+[Airdows](https://nagarjun04.github.io/Airdows/) is a free, open-source AirPlay receiver for Windows. Stream music and podcasts from your iPhone over Wi-Fi to your PC’s speakers or headphones. Airdows runs in the system tray and receives audio only.
 
 [![Windows tests](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml/badge.svg)](https://github.com/Nagarjun04/Airdows/actions/workflows/windows.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
@@ -115,7 +115,7 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 
 ## Connect an iPhone
 
-See the [iPhone to Windows AirPlay setup guide](https://nagarjun04.github.io/Airdows/iphone-audio-to-windows/) for a walkthrough and connection checks.
+See [how to stream iPhone audio to a Windows PC](https://nagarjun04.github.io/Airdows/iphone-audio-to-windows/) for setup and connection checks. For codec and volume settings, see [Apple Music on Windows with AirPlay](https://nagarjun04.github.io/Airdows/apple-music-airplay-windows/).
 
 1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename speaker** in the tray menu to give the speaker a name like *Desk*.
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.

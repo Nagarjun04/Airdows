@@ -294,7 +294,9 @@ figcaption { font: .81rem/1.5 var(--mono); text-align: center; color: var(--mute
 .text-link, details a, .setup li a, #install-notes a, .guide-copy a { color: var(--green); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #528668; font-weight: 500; }
 .text-link { display: inline-block; }
 .text-link:hover, details a:hover, .setup li a:hover, #install-notes a:hover, .guide-copy a:hover { color: var(--fg); }
-.setup-guide, .guide main .text-link { margin-top: 1.8rem; }
+.setup-guides { display: grid; justify-items: start; gap: .85rem; margin-top: 1.8rem; }
+.jump-links { display: flex; flex-wrap: wrap; gap: .8rem 1.5rem; margin-top: 1.65rem; }
+.guide-copy > .text-link { margin-top: 1.8rem; }
 .faq-inner .text-link { margin-top: 1.65rem; }
 details { border-bottom: 1px solid #34383f; }
 details:first-child { border-top: 1px solid #34383f; }
@@ -465,6 +467,15 @@ body:has(dialog[open]) { overflow: hidden; }
 .guide-copy > h3 { margin: 2.25rem 0 .75rem; line-height: 1.35; }
 .guide-copy p:not(.eyebrow) { color: var(--soft); line-height: 1.68; font-size: 1.05rem; }
 .guide-copy p + p { margin-top: .85rem; }
+.guide-copy .large + p { margin-top: 1.4rem; }
+.signal-example { margin: 1.25rem 0; padding: 1.25rem; background: var(--bg); border: 1px solid var(--line); border-radius: .75rem; }
+.signal-example figcaption { margin: 0 0 1rem; text-align: left; color: var(--soft); }
+.signal-example dl, .signal-example dd { margin: 0; }
+.signal-example dl > div, .signal-example dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; justify-content: space-between; }
+.signal-example dl > div + div { border-top: 1px solid var(--line); padding-top: .85rem; margin-top: .85rem; }
+.signal-example dt { font-weight: 550; }
+.signal-example dd { color: var(--soft); width: min(100%, 16rem); }
+.signal-example strong { color: var(--green); font: 600 .94rem/1.4 var(--mono); }
 @media (max-width: 42rem) {
   .guide-intro { grid-template-columns: 1fr; gap: 2.5rem; }
   .guide h1 { font-size: clamp(3.2rem, 14vw, 5rem); }

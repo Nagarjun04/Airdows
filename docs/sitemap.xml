@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://nagarjun04.github.io/Airdows/</loc>
+    <image:image><image:loc>https://nagarjun04.github.io/Airdows/assets/desktop.png</image:loc></image:image>
+    <image:image><image:loc>https://nagarjun04.github.io/Airdows/preview/playing.png?v=093</image:loc></image:image>
+    <image:image><image:loc>https://nagarjun04.github.io/Airdows/preview/studio.png?v=093</image:loc></image:image>
   </url>
   <url>
     <loc>https://nagarjun04.github.io/Airdows/iphone-audio-to-windows/</loc>
+    <image:image><image:loc>https://nagarjun04.github.io/Airdows/preview/idle.png?v=093</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://nagarjun04.github.io/Airdows/apple-music-airplay-windows/</loc>
+    <image:image><image:loc>https://nagarjun04.github.io/Airdows/preview/playing.png?v=093</image:loc></image:image>
   </url>
 </urlset>
