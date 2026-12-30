@@ -5,6 +5,70 @@ const copy = document.querySelector("#copy");
 const notice = document.querySelector("#notice");
 const command = document.querySelector("#hash-command");
 
+// Start with working links for both builds, even if browser hints are unavailable.
+const installer = document.querySelector("#installer");
+const details = document.querySelector("#installer-details");
+const processor = document.querySelector("#processor");
+const mode = document.querySelector("#selection-mode");
+const armLink = document.querySelector("#arm-fallback");
+const arch = dialog.querySelector("#verify-arch");
+const hash = dialog.querySelector(".hash");
+const builds = {
+  x64: { url: installer.href, details: details.textContent, digest: hash.textContent },
+  arm64: {
+    url: armLink.href,
+    details: armLink.textContent,
+    digest: arch.querySelector('[value="arm64"]').dataset.digest
+  }
+};
+let automatic = true;
+
+function showInstaller(cpu, source) {
+  const build = builds[cpu];
+  installer.href = build.url;
+  details.textContent = build.details;
+  processor.value = arch.value = cpu;
+  mode.textContent = source;
+  const file = installer.pathname.split("/").pop();
+  command.textContent = "Get-FileHash .\\" + file + " -Algorithm SHA256";
+  hash.textContent = build.digest;
+  copy.textContent = "Copy";
+  notice.textContent = "";
+}
+
+function chooseInstaller(event) {
+  automatic = false;
+  showInstaller(event.target.value, "Manual");
+}
+
+async function detectProcessor() {
+  // An ARM phone or Mac tells us nothing about the target Windows PC.
+  let hints;
+  try {
+    const data = navigator.userAgentData;
+    if (data?.platform !== "Windows" || !data.getHighEntropyValues) return;
+    hints = await data.getHighEntropyValues(["architecture", "bitness"]);
+  } catch {
+    // Browser privacy settings can block hints. Leave the manual selector active.
+    return;
+  }
+  if (!automatic || hints?.bitness !== "64") return;
+  if (hints.architecture === "arm") showInstaller("arm64", "Detected");
+  if (hints.architecture === "x86") showInstaller("x64", "Detected");
+}
+
+processor.addEventListener("change", chooseInstaller);
+arch.addEventListener("change", chooseInstaller);
+// Don't change a download or a checksum after the user has started using it.
+for (const control of [installer, processor, verify]) {
+  control.addEventListener("pointerdown", () => { automatic = false; });
+  control.addEventListener("click", () => { automatic = false; });
+}
+showInstaller("x64", "Default");
+processor.parentElement.hidden = false;
+armLink.remove();
+detectProcessor();
+
 // Plain image links remain usable without scripting or native dialog support.
 const selector = document.querySelector(".shot-selector");
 const choices = [...selector.querySelectorAll("button")];
@@ -56,23 +120,6 @@ if (typeof viewer.showModal === "function") {
 }
 
 if (typeof dialog.showModal === "function") {
-  const arch = dialog.querySelector("#verify-arch");
-  const hash = dialog.querySelector(".hash");
-  const x64Hash = hash.textContent;
-  function showInstaller(cpu) {
-    arch.value = cpu;
-    const file = document.querySelector("#download-" + cpu).pathname.split("/").pop();
-    command.textContent = "Get-FileHash .\\" + file + " -Algorithm SHA256";
-    hash.textContent = arch.selectedOptions[0].dataset.digest || x64Hash;
-    copy.textContent = "Copy";
-    notice.textContent = "";
-  }
-  for (const option of arch.options) {
-    const link = document.querySelector("#download-" + option.value);
-    link.addEventListener("click", () => showInstaller(option.value));
-  }
-  arch.addEventListener("change", () => showInstaller(arch.value));
-  showInstaller(arch.value);
   verify.setAttribute("aria-haspopup", "dialog");
   verify.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

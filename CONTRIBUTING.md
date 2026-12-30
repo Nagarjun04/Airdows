@@ -55,7 +55,9 @@ For playback changes, try connecting, pausing, resuming, disconnecting, and reco
 
 GitHub Pages serves [the download page](https://nagarjun04.github.io/Airdows/) from [docs/](docs/) on main. Run `python -m http.server 8080 --bind 127.0.0.1 --directory docs` from the repository root and open [the local preview](http://127.0.0.1:8080/). The page uses plain HTML, CSS and JavaScript. Fonts and their license files live in `docs/assets`.
 
-When publishing a new Windows build, update the release links, version, file size and SHA-256 together in `docs/index.html`. The download is pinned to the version shown so that it always matches the displayed checksum.
+When publishing a new Windows build, update the release links, version, file sizes and SHA-256 hashes for both architectures in `docs/index.html`. The single download button uses the same two installer links that work without JavaScript.
+
+With the local preview running, you can check automatic selection, manual changes and checksum matching in Edge. Install the optional test dependency with `python -m pip install playwright`, then run `python tests/check_download_page.py`. Pass a page URL as the first argument to test a deployment.
 
 ## Send a pull request
 
