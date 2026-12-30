@@ -4,18 +4,15 @@ import hashlib
 import json
 import os
 import re
-import sysconfig
 import tempfile
 from pathlib import Path
 
-from .. import __version__
+from .. import __version__, updates
 from ..config import AirdowsConfig, default_config_dir
 from ..updates import REPOSITORY
 from .powershell import run_script
 
 _API = "https://api.github.com/repos/Nagarjun04/Airdows/releases"
-# Match the running build, including when x64 is emulated on Windows on Arm.
-_SETUP = "AirdowsSetup-arm64.exe" if sysconfig.get_platform() == "win-arm64" else "AirdowsSetup.exe"
 pending = None
 legacy_approved = False
 
@@ -79,7 +76,7 @@ def needs_legacy_settings(version):
 
 def _setup_path(base, tag):
     folder = base / tag
-    path = folder / _SETUP
+    path = folder / updates.TARGET.installer
     for entry in (base, folder, path):
         if entry.is_symlink() or entry.is_junction():
             raise ValueError("Unexpected update link")
@@ -102,7 +99,10 @@ def previous_release():
     for item in releases:
         if item.get("draft") is not False or item.get("prerelease") is not False:
             continue
-        if not any(a.get("name") == _SETUP for a in item.get("assets", [])):
+        if not any(
+            a.get("name") == updates.TARGET.installer and a.get("state") == "uploaded"
+            for a in item.get("assets", [])
+        ):
             continue
         try:
             v = _version(item.get("tag_name"))
@@ -119,7 +119,9 @@ def verified_installer(version, *, rollback=False, directory=None):
     """Constrain update direction and validate both published checksums."""
     tag = "v" + version
     target, current = _version(tag), _version("v" + __version__)
-    if (rollback and target >= current) or (not rollback and target <= current):
+    if (rollback and target >= current) or (
+        not rollback and not updates.can_upgrade(version, __version__)
+    ):
         raise ValueError("Unexpected update direction")
     meta = json.loads(_fetch(_API + "/tags/" + tag, 262144))
     if (
@@ -128,7 +130,8 @@ def verified_installer(version, *, rollback=False, directory=None):
         or meta.get("prerelease") is not False
     ):
         raise ValueError("Expected a stable release")
-    assets = [a for a in meta["assets"] if a["name"] == _SETUP and a["state"] == "uploaded"]
+    setup = updates.TARGET.installer
+    assets = [a for a in meta["assets"] if a["name"] == setup and a["state"] == "uploaded"]
     if len(assets) != 1 or not re.fullmatch("sha256:[0-9a-f]{64}", assets[0].get("digest") or ""):
         raise ValueError("Missing GitHub digest")
     digest = assets[0]["digest"][7:]
@@ -137,15 +140,15 @@ def verified_installer(version, *, rollback=False, directory=None):
         raise ValueError("Invalid installer size")
     root = REPOSITORY + "/releases/download/" + tag + "/"
     sums = _fetch(root + "SHA256SUMS-Windows.txt", 4096).decode("ascii")
-    entries = [line for line in sums.splitlines() if line.endswith("  " + _SETUP)]
-    if entries != [f"{digest}  {_SETUP}"]:
+    entries = [line for line in sums.splitlines() if line.endswith("  " + setup)]
+    if entries != [f"{digest}  {setup}"]:
         raise ValueError("Conflicting release checksums")
     dest = _setup_path(directory or default_config_dir() / "updates", tag)
     folder = dest.parent
     folder.mkdir(parents=True, exist_ok=True)
     if _verified_file(dest, digest, size):
         return version, dest, digest
-    data = _fetch(root + _SETUP, size)
+    data = _fetch(root + setup, size)
     if not data.startswith(b"MZ") or len(data) != size or hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("Setup verification failed")
     with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:

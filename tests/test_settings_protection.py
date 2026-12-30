@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from airdows import updates
 from airdows.config import AirdowsConfig
 from airdows.protocol import AirPlayServer
 from airdows.protocol.rtsp import RtspRequest
@@ -137,7 +138,7 @@ def test_legacy_setup_requires_confirmation_and_restores_on_launch_failure(tmp_p
     path = cfg.save(tmp_path / "config.json")
     monkeypatch.setattr("airdows.config.default_config_dir", lambda: tmp_path)
     monkeypatch.setattr(packages, "default_config_dir", lambda: tmp_path)
-    setup = tmp_path / "updates" / "v0.9.0" / packages._SETUP
+    setup = tmp_path / "updates" / "v0.9.0" / updates.TARGET.installer
     setup.parent.mkdir(parents=True)
     setup.write_bytes(b"MZ" + bytes(1_000_000))
     monkeypatch.setattr(

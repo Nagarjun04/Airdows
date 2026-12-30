@@ -4,6 +4,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
+from ..updates import TARGET
 from .artwork import ACCENT, INK, MUTED, PAPER, WHITE
 from .desktop import ACTIONS, backdrop, parse_shortcut
 
@@ -384,13 +385,15 @@ class Options:
     def build_updates(self):
         self.toggle("Check GitHub automatically", "auto_updates", 65)
         self.toggle("Download verified updates automatically", "auto_download", 110)
-        self.label("Checks at startup and daily while Airdows runs.", 151, 13)
+        self.label(f"Checks at startup and daily · {TARGET.architecture} installer", 151, 13)
         self.label("Windows Setup opens only when you choose Install.", 178, 13)
         self.update_text = self.label(
             self.app.update_status or "Updates are optional.", 219, 14, True, ACCENT
         )
         self.action("Check now", self.app.check_updates, 20, 263, 212)
-        self.download_button = self.action("Download latest", self.app.stage, 247, 263, 229)
+        self.download_button = self.action(
+            f"Download {TARGET.architecture}", self.app.stage, 247, 263, 229
+        )
         self.install_button = self.action(
             "Install verified Setup…", self.app.install, 20, 314, 456, True
         )
@@ -406,7 +409,9 @@ class Options:
         else:
             self.download_button.place_forget()
         if self.app.package:
-            self.install_button.configure(text=f"Install verified Setup {self.app.package[0]}…")
+            self.install_button.configure(
+                text=f"Install verified {TARGET.architecture} Setup {self.app.package[0]}…"
+            )
             self.p.place(self.install_button, 20, 314, 456, 37)
         else:
             self.install_button.place_forget()

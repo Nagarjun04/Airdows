@@ -15,7 +15,7 @@ from pystray import Menu, MenuItem
 from ..app import AirdowsEngine, PlaybackState, ReceiverStatus
 from ..audio import list_wasapi_output_devices
 from ..config import AirdowsConfig, normalize_speaker_name
-from ..updates import check_update
+from ..updates import TARGET, InstallerUnavailable, check_update
 from .autostart import is_autostart_enabled, set_autostart_enabled
 from .firewall import is_public_network, request_firewall_setup
 from .instance import TrayInstance
@@ -89,7 +89,7 @@ class AirdowsTrayApp:
             return
         self.downloading = True
         self.package = None
-        self.update_status = "Downloading and verifying Setup…"
+        self.update_status = f"Downloading and verifying {TARGET.architecture} Setup…"
         version = self.latest
 
         def download():
@@ -101,7 +101,7 @@ class AirdowsTrayApp:
                 self.update_status = "Download or verification failed. Try again."
                 return
             self.package = result
-            self.update_status = f"Setup {self.package[0]} verified · unsigned"
+            self.update_status = f"{TARGET.architecture} Setup {self.package[0]} verified · unsigned"
             if auto and self._icon:
                 self._icon.notify("Open Settings › Updates to upgrade.", self.update_status)
 
@@ -139,7 +139,7 @@ class AirdowsTrayApp:
         )
         if messagebox.askokcancel(
             "Airdows",
-            f"Quit Airdows and open unsigned Setup {self.package[0]}?\n"
+            f"Quit Airdows and open unsigned {TARGET.architecture} Setup {self.package[0]}?\n"
             "The installer matches the published SHA-256. Playback will stop." + warning,
             default=messagebox.CANCEL,
             parent=self._panel.tools.win,
@@ -149,26 +149,31 @@ class AirdowsTrayApp:
             self.quit()
 
     def check_updates(self, auto=False):
-        if self._update_pending:
+        if self._update_pending or self.downloading:
             return
+        self.latest = None
         self._update_pending = True
         self.update_status = "Checking GitHub…"
 
         def ready(result):
             self._update_pending = False
+            if not result.cancelled() and isinstance(result.exception(), InstallerUnavailable):
+                self.update_status = f"No {TARGET.architecture} installer available. Try again later."
+                return
             if result.cancelled() or result.exception():
                 self.update_status = "Couldn’t reach GitHub. Try again later."
                 return
             self.latest = result.result()
-            self.update_status = (
-                f"Version {self.latest} is available" if self.latest else "You’re up to date"
-            )
+            if self.latest and TARGET.switching:
+                self.update_status = f"Switch from x64 to native ARM64 · {self.latest}"
+            elif self.latest:
+                self.update_status = f"Version {self.latest} is available · {TARGET.architecture}"
+            else:
+                self.update_status = "You’re up to date"
             if self.latest and self.config.auto_download and self.config.auto_updates:
                 self.stage(auto=auto)
             elif auto and self.latest and self._icon and self.config.auto_updates:
-                self._icon.notify(
-                    "See EQ & more settings › About for release notes.", self.update_status
-                )
+                self._icon.notify("Open Settings › Updates to download Setup.", self.update_status)
 
         self._submit(asyncio.to_thread(check_update), ready)
 

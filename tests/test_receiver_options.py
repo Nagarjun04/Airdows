@@ -398,7 +398,14 @@ def test_update_only_newer_stable_tags():
         with pytest.raises(OSError):
             check_update()
         run.return_value = SimpleNamespace(
-            returncode=0, stdout=json.dumps({**data, "tag_name": "v99.0.0"})
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    **data,
+                    "tag_name": "v99.0.0",
+                    "installers": ["AirdowsSetup.exe", "AirdowsSetup-arm64.exe"],
+                }
+            ),
         )
         assert check_update() == "99.0.0"
 

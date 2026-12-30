@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import sysconfig
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from airdows import __version__, updates
 from airdows.windows import packages
 from airdows.windows.desktop import parse_shortcut
 
@@ -19,7 +22,7 @@ def test_valid_shortcuts_and_modifier_rules():
 
 @pytest.fixture
 def downloads(monkeypatch, tmp_path):
-    monkeypatch.setattr(packages, "_SETUP", "AirdowsSetup.exe")
+    monkeypatch.setattr(updates, "TARGET", updates.UpdateTarget("x64"))
     monkeypatch.setattr(packages, "__version__", "0.9.0")
     monkeypatch.setattr(packages, "default_config_dir", lambda: tmp_path)
     payload = b"MZ" + bytes(1_000_000)
@@ -79,18 +82,61 @@ def test_wrong_direction_or_conflicting_checksum_fails(downloads):
         packages.verified_installer("0.9.1")
 
 
-def test_native_installer_name():
-    import sysconfig
+@pytest.mark.parametrize(
+    "build,machine,arch,switching",
+    [
+        ("win-amd64", 0x8664, "x64", False),
+        ("win-arm64", 0xAA64, "ARM64", False),
+        ("win-amd64", 0xAA64, "ARM64", True),
+        ("win-amd64", AttributeError(), "x64", False),
+        ("win-arm64", OSError(), "ARM64", False),
+        ("win-amd64", 0, "x64", False),
+    ],
+)
+def test_native_target(monkeypatch, build, machine, arch, switching):
+    monkeypatch.setattr(updates.sys, "platform", "win32")
+    monkeypatch.setattr(sysconfig, "get_platform", lambda: build)
+    probe = Mock(side_effect=machine) if isinstance(machine, Exception) else Mock(return_value=machine)
+    monkeypatch.setattr(updates, "_native_machine", probe)
+    assert updates._detect_target() == updates.UpdateTarget(arch, switching)
 
-    expected = (
-        "AirdowsSetup-arm64.exe" if sysconfig.get_platform() == "win-arm64" else "AirdowsSetup.exe"
+
+@pytest.mark.skipif(updates.sys.platform != "win32", reason="Windows processor API")
+def test_windows_machine_probe():
+    machine = updates._native_machine()
+    assert machine in (0x8664, 0xAA64)
+    assert updates.TARGET.architecture == ("ARM64" if machine == 0xAA64 else "x64")
+
+
+def test_same_release_switch_requires_native_setup(downloads, monkeypatch):
+    arm = "AirdowsSetup-arm64.exe"
+    data = {"tag_name": "v" + __version__, "prerelease": False, "draft": False}
+    monkeypatch.setattr(
+        updates, "run_script", lambda *_: SimpleNamespace(returncode=0, stdout=json.dumps(data))
     )
-    assert expected == packages._SETUP
+    assert updates.check_update() is None
+    monkeypatch.setattr(updates, "TARGET", updates.UpdateTarget("ARM64", switching=True))
+    for names in [["AirdowsSetup.exe"], [arm, arm]]:
+        data["installers"] = names
+        with pytest.raises(updates.InstallerUnavailable):
+            updates.check_update()
+    data["installers"] = ["AirdowsSetup.exe", arm]
+    assert updates.check_update() == __version__
+    assert updates.parse_release(data, "99.0.0") is None
+    with pytest.raises(ValueError, match="direction"):
+        packages.verified_installer("0.9.0", rollback=True)
+    with pytest.raises(ValueError, match="direction"):
+        packages.verified_installer("0.8.3")
+
+    monkeypatch.setattr(updates, "TARGET", updates.UpdateTarget("ARM64"))
+    assert updates.check_update() is None
+    with pytest.raises(ValueError, match="direction"):
+        packages.verified_installer("0.9.0")
 
 
 def test_arm_updates_require_matching_installer_and_checksum(downloads, monkeypatch):
     arm = "AirdowsSetup-arm64.exe"
-    monkeypatch.setattr(packages, "_SETUP", arm)
+    monkeypatch.setattr(updates, "TARGET", updates.UpdateTarget("ARM64", switching=True))
     with pytest.raises(ValueError, match="No earlier installer"):
         packages.previous_release()
     with pytest.raises(ValueError, match="Missing GitHub digest"):
@@ -107,6 +153,22 @@ def test_arm_updates_require_matching_installer_and_checksum(downloads, monkeypa
     downloads["SHA256SUMS-Windows.txt"] += f"{digest}  {arm}\n".encode()
     _, path, actual = packages.verified_installer("0.9.1")
     assert path.name == arm and path.read_bytes() == payload and actual == digest
-    monkeypatch.setattr(packages, "_SETUP", "AirdowsSetup.exe")
+    monkeypatch.setattr(packages, "__version__", "0.9.1")
+    assert packages.verified_installer("0.9.1") == ("0.9.1", path, digest)
+    monkeypatch.setattr(packages, "__version__", "0.9.2")
+    downloads["releases?per_page=20"] = json.dumps(
+        [
+            dict(meta, tag_name="v0.9.0"),
+            dict(meta, assets=meta["assets"][:1]),
+        ]
+    ).encode()
+    assert packages.previous_release() == "0.9.0"
+    assert packages.verified_installer("0.9.1", rollback=True)[1] == path
+
+    monkeypatch.setattr(packages, "__version__", "0.9.0")
+    monkeypatch.setattr(updates, "TARGET", updates.UpdateTarget("x64"))
+    monkeypatch.setattr(packages, "pending", ("0.9.1", path, digest))
+    with pytest.raises(ValueError, match="Invalid installer path"):
+        packages.install_pending()
     _, other, _ = packages.verified_installer("0.9.1")
     assert other != path and other.read_bytes() == downloads["AirdowsSetup.exe"]

@@ -10,9 +10,9 @@
 
 **[Windows x64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · **[Windows ARM64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup-arm64.exe)** · [Airdows for Windows](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
-## Airdows 0.9.3
+## Airdows 0.9.4
 
-Airdows now runs natively on **Windows 11 ARM64** PCs, including Snapdragon laptops. Windows 10 and 11 on Intel and AMD use the x64 build. Setup includes Python and the audio libraries, adds a Start menu shortcut and registers Airdows with Installed apps.
+The in-app updater chooses the installer for your PC. On Windows 11 Arm, including Snapdragon laptops, it offers **ARM64** even if you installed the x64 app. On Windows 10 and 11 on Intel and AMD, it offers **x64**. Setup includes Python and the audio libraries, adds a Start menu shortcut and registers Airdows with Installed apps.
 
 The player keeps its windowed layout. Drag the edges to resize, minimize it, or use the tray for quick controls. Click the stream badge to see the audio path. **About → GitHub repository** opens this project.
 
@@ -83,15 +83,17 @@ The timeline requires sender duration information. Experimental seek is enabled 
    | ARM-based processor (for example, Snapdragon) | 11 | [AirdowsSetup-arm64.exe](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup-arm64.exe) |
 
 2. If Airdows is already running, choose **Quit** from the tray. Open the downloaded installer, follow the wizard and choose **Install**. Setup shows progress and adds Airdows to your Start menu. The desktop shortcut is optional.
-3. Launch Airdows and wait for **Ready**. Updates use the same installer. To uninstall, quit Airdows and choose **Airdows → Uninstall** in **Settings → Apps → Installed apps** or **Control Panel → Programs and Features**.
+3. Launch Airdows and wait for **Ready**. To uninstall, quit Airdows and choose **Airdows → Uninstall** in **Settings → Apps → Installed apps** or **Control Panel → Programs and Features**.
 
 Setup installs for your Windows account. Uninstall leaves speaker preferences, pairing data and logs in `%APPDATA%\Airdows`. It removes the installed app’s sign-in entry. Firewall rules you approved separately may remain.
 
 If you used an earlier copy that ran directly from a folder, disable its automatic startup and quit it before installing. Launch Airdows from Start and re-enable startup there if desired. Setup keeps your existing settings.
 
-**Switching from x64 to ARM64** on a Windows 11 Arm PC? Quit Airdows and run the ARM64 installer once with the same Windows account. Both builds use the same app directory and settings. In-app updates and rollbacks stay on your installed architecture. Version 0.9.3 is the first native ARM64 release.
+**Switching from x64 to ARM64** on a Windows 11 Arm PC? Starting with 0.9.4, open **Settings → Updates → Check now**. Choose **Download ARM64** even if the version number is unchanged. After the native app is installed, the switch is no longer offered. Both installers use the same app directory and settings under your Windows account.
 
-Under **Settings → Updates**, choose **Check now** and **Download latest** when an update is available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified Setup** and confirm to close Airdows and open the wizard. Earlier releases cannot read the protected settings. Rolling back to 0.9.0 or earlier through the app requires explicit confirmation to convert credentials back to plain text.
+Versions through 0.9.3 still download the installer for the running app. You can install [ARM64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup-arm64.exe) directly, or update the x64 app and then check again. Rollback also selects a matching installer for the PC. The first ARM64 release was 0.9.3.
+
+Under **Settings → Updates**, choose **Check now** and then **Download x64** or **Download ARM64** when available. For rollback, choose **Download previous version**. Airdows checks Setup against both the GitHub asset digest and the published checksum. Choose **Install verified … Setup** and confirm to close Airdows and open the wizard. Earlier releases cannot read the protected settings. Rolling back to 0.9.0 or earlier through the app requires explicit confirmation to convert credentials back to plain text.
 
 Both installers are **unsigned**. Windows may display a publisher or SmartScreen warning. Run `Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256` for x64 or `Get-FileHash .\AirdowsSetup-arm64.exe -Algorithm SHA256` for ARM64. Compare the result with the matching filename in [SHA256SUMS-Windows.txt](https://github.com/Nagarjun04/Airdows/releases/latest/download/SHA256SUMS-Windows.txt). The checksum verifies the file matches this release. It cannot verify a publisher identity.
 
@@ -105,7 +107,7 @@ Open PowerShell and run these commands with Python 3.13. If you have Python 3.12
 ```powershell
 $app = "$env:LOCALAPPDATA\Airdows"
 py -3.13 -m venv "$app"
-& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.9.3/airdows-0.9.3-py3-none-any.whl"
+& "$app\Scripts\python.exe" -m pip install "https://github.com/Nagarjun04/Airdows/releases/download/v0.9.4/airdows-0.9.4-py3-none-any.whl"
 & "$app\Scripts\airdows.exe"
 ```
 
@@ -205,7 +207,7 @@ Still stuck? [Open a bug report](https://github.com/Nagarjun04/Airdows/issues/ne
 
 ## Build a standalone executable
 
-Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.9.3.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
+Download and extract the [source archive](https://github.com/Nagarjun04/Airdows/archive/refs/tags/v0.9.4.zip) or clone the repository. Open PowerShell in the folder containing `pyproject.toml`.
 
 ```powershell
 py -3.13 -m venv .venv
