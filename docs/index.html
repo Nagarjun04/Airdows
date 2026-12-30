@@ -91,7 +91,7 @@
           <h1 id="headline">AirPlay for <br><span>Windows.</span></h1>
           <p class="lead">Airdows is a free AirPlay receiver for Windows 10 and 11. Play Apple Music, Spotify and podcasts from your iPhone through your PC’s speakers or headphones.</p>
           <div class="buttons">
-            <a class="button primary" id="installer" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.3/AirdowsSetup.exe" aria-describedby="version">
+            <a class="button primary" id="installer" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.4/AirdowsSetup.exe" aria-describedby="version">
               <svg aria-hidden="true"><use href="#windows"/></svg>
               <span>Download Airdows<small id="installer-details">Windows 10/11 · x64 · 46.1 MB</small></span>
             </a>
@@ -103,11 +103,11 @@
               <small id="selection-mode" aria-live="polite">Default</small>
             </label>
           </div>
-          <a class="text-link" id="arm-fallback" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.3/AirdowsSetup-arm64.exe">Windows 11 · ARM64 · 37.9 MB</a>
+          <a class="text-link" id="arm-fallback" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.4/AirdowsSetup-arm64.exe">Windows 11 · ARM64 · 37.9 MB</a>
           <div class="meta" id="version">
-            <a href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.3">v0.9.3</a>
+            <a href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.4">v0.9.4</a>
             <a href="https://github.com/Nagarjun04/Airdows/tree/main/src/airdows">View source</a>
-            <a id="verify" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.3/SHA256SUMS-Windows.txt">SHA-256</a>
+            <a id="verify" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.4/SHA256SUMS-Windows.txt">SHA-256</a>
           </div>
           <p class="install-info">Unsigned installer <span aria-hidden="true">·</span> <a href="#install-notes">Which processor do I have?</a></p>
           <a class="coffee" href="https://buymeacoffee.com/nagarjun4" target="_blank" rel="noopener noreferrer" aria-label="Buy me a coffee (opens in a new tab)">
@@ -162,12 +162,12 @@
     <section class="wrap tour" id="screenshots" aria-labelledby="tour-title">
       <div class="tour-heading">
         <div>
-          <p class="eyebrow"><span aria-hidden="true">&gt;_</span> Airdows v0.9.3</p>
+          <p class="eyebrow"><span aria-hidden="true">&gt;_</span> Airdows v0.9.4</p>
           <h2 class="large" id="tour-title">Inside Airdows</h2>
         </div>
-        <a class="text-link" href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.3">Release notes</a>
+        <a class="text-link" href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.4">Release notes</a>
       </div>
-      <p class="release-summary">New in 0.9.3 &nbsp;·&nbsp; Airdows now runs natively on Windows 11 ARM64, including Snapdragon PCs. Intel and AMD PCs use the x64 installer.</p>
+      <p class="release-summary">New in 0.9.4 &nbsp;·&nbsp; The in-app updater now chooses the right installer for your PC, even if you’re running the x64 app on Windows 11 Arm.</p>
       <div class="shot-selector" role="group" aria-label="Choose a screenshot" hidden>
         <button type="button" aria-controls="ready-shot" aria-pressed="true">Ready</button>
         <button type="button" aria-controls="player-shot" aria-pressed="false">Now playing</button>
@@ -247,6 +247,7 @@
         <div class="answers">
           <details><summary>How does AirPlay work on a Windows PC?</summary><p>Airdows makes your PC appear as a speaker on the same Wi-Fi network. Your iPhone runs the music app and sends the audio to Windows. You can keep using the phone while the PC plays the music. You don’t need Bluetooth pairing, a cable or an Airdows account.</p></details>
           <details><summary>Do I need Python or Bonjour?</summary><p>No. Each Windows installer includes Python and the audio libraries. Airdows uses Bonjour when available and has its own discovery service as a fallback.</p></details>
+          <details><summary>How do I switch from x64 to ARM64 on a Windows 11 Arm PC?</summary><p>In Airdows 0.9.4 or later, open <strong>Settings → Updates → Check now</strong>. Choose <strong>Download ARM64</strong> and then <strong>Install verified ARM64 Setup</strong>. You can switch even if the version is the same. On older versions, choose ARM64 beside <a href="#installer">Download Airdows</a>, quit the app and run Setup under the same Windows account to keep your settings.</p></details>
           <details><summary>How do I update or uninstall Airdows?</summary><p>Open <strong>Settings → Updates</strong> to check GitHub, enable automatic downloads or get the previous version. Airdows verifies the installer and asks before starting Setup. On earlier versions, download the installer, choose <strong>Quit</strong> from the tray and run Setup. To remove Airdows, find it in <strong>Installed apps</strong> or <strong>Control Panel → Programs and Features</strong> and choose <strong>Uninstall</strong>. Your settings stay on this PC.</p></details>
           <details><summary>What stays on my PC?</summary><p>Audio travels over your local network. Artwork is handled in memory. Windows media controls can show the current track. Turn on <strong>Access → Private listening</strong> to hide it from Quick Settings, the tray and new notifications. GitHub update checks and downloads are optional.</p></details>
           <details><summary>What happens to my settings when I upgrade?</summary><p>Use your usual Windows account. Airdows protects the receiver key, PIN and pairing records on the first save. If Airdows cannot read them, it stops receiving. Keep your settings file private. Rolling back to a release older than 0.9.1 requires confirmation before converting protected settings to plain text.</p></details>
@@ -264,7 +265,7 @@
           <details><summary>How can I reduce echo between two PCs?</summary><p>Update both PCs and set <strong>Sync offset</strong> to 0 ms on each. Airdows uses the sender’s clock when available. If you still hear an echo, add 5 ms at a time on the PC you hear first. <a href="https://github.com/Nagarjun04/Airdows#playing-on-two-pcs">Two-PC sync</a> is experimental.</p></details>
           <details><summary>Why can’t my iPhone find my PC?</summary><p>Make sure Airdows shows Ready and both devices are on the same trusted network. Open <strong>Settings → Live → Connection check</strong> to check discovery and firewall rules. Choose <strong>Refresh discovery</strong> in the tray menu. If it’s still missing, open the Safari test address in Airdows Settings and follow the <a href="iphone-audio-to-windows/#missing">connection guide</a>.</p></details>
           <details><summary>Can it start automatically and run in the tray?</summary><p>Yes. Open Settings and enable <strong>Start with Windows in the tray</strong> to launch Airdows in the background when you sign in. Close the window to keep listening. Open Airdows again from Start to restore the same window, or choose <strong>Quit</strong> to stop receiving audio.</p></details>
-          <details><summary>Why does Windows show a publisher warning?</summary><p>This community build is unsigned. Download it from the <a href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.3">GitHub release</a> and compare its SHA-256 hash with the published checksum before opening it.</p></details>
+          <details><summary>Why does Windows show a publisher warning?</summary><p>This community build is unsigned. Download it from the <a href="https://github.com/Nagarjun04/Airdows/releases/tag/v0.9.4">GitHub release</a> and compare its SHA-256 hash with the published checksum before opening it.</p></details>
         </div>
       </div>
     </section>
@@ -295,18 +296,18 @@
   <dialog id="checksum" aria-labelledby="verify-title">
     <form method="dialog"><button class="close" aria-label="Close" autofocus>×</button></form>
     <h2 id="verify-title">Verify your download</h2>
-    <p>Airdows v0.9.3 is unsigned. In PowerShell, run the command in the folder containing your download.</p>
+    <p>Airdows v0.9.4 is unsigned. In PowerShell, run the command in the folder containing your download.</p>
     <label for="verify-arch">Installer</label>
     <select id="verify-arch">
       <option value="x64">x64 · AirdowsSetup.exe</option>
-      <option value="arm64" data-digest="eae03dbaefa8c8bd666564604ccf72f805767d2e36688dc27be61f8b5165b908">ARM64 · AirdowsSetup-arm64.exe</option>
+      <option value="arm64" data-digest="09f5509137718da4c605733f42fb45e7b48cba10f1a7a7b81c4fd5c0e8521439">ARM64 · AirdowsSetup-arm64.exe</option>
     </select>
     <div class="command"><code id="hash-command">Get-FileHash .\AirdowsSetup.exe -Algorithm SHA256</code>
       <button id="copy" aria-label="Copy verification command" type="button">Copy</button>
     </div>
     <p>Compare the result with the SHA-256 below. If it differs, do not run the file. A match confirms the download matches this release. It cannot verify the publisher.</p>
-    <code class="hash">b20e5be357790e097a02712ea7cc1892328982f5d98b64b1ecd03348ff010888</code>
-    <a class="text-link" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.3/SHA256SUMS-Windows.txt">Download checksums</a>
+    <code class="hash">a4a614d59ceae9c7740b3fa28f06de439fdbcffed5391bc2eea354a40361a633</code>
+    <a class="text-link" href="https://github.com/Nagarjun04/Airdows/releases/download/v0.9.4/SHA256SUMS-Windows.txt">Download checksums</a>
     <span role="status" id="notice"></span>
   </dialog>
 </body>
