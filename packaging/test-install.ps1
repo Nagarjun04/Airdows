@@ -10,6 +10,8 @@ $dir = "$env:LOCALAPPDATA\Programs\Airdows"
 $app = "$dir\Airdows.exe"
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Airdows.lnk'
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Airdows.lnk'
+$setup = @(Get-ChildItem dist\AirdowsSetup*.exe)
+if ($setup.Count -ne 1) { throw 'Expected exactly one installer for this runner' }
 $version = (Get-Item dist\Airdows.exe).VersionInfo.ProductVersion
 function Invoke-SetupTest([string]$Exe, [string]$Arguments) {
     $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
@@ -21,7 +23,7 @@ function Get-AirdowsStartup {
 if ((Test-Path $key) -or (Test-Path $dir) -or (Get-AirdowsStartup)) { throw 'Expected a clean profile' }
 $quiet = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
 foreach ($task in @('', '/TASKS=desktopicon')) {
-    Invoke-SetupTest dist\AirdowsSetup.exe "$quiet $task"
+    Invoke-SetupTest $setup[0].FullName "$quiet $task"
     $entry = Get-ItemProperty $key
     if ($entry.DisplayName -ne 'Airdows' -or $entry.DisplayVersion -ne $version) { throw 'Bad uninstall entry' }
     if ((Get-FileHash $app).Hash -ne (Get-FileHash dist\Airdows.exe).Hash) { throw 'Installed file mismatch' }

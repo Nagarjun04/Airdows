@@ -4,6 +4,7 @@ import hashlib
 import importlib.metadata as md
 import subprocess
 import sys
+import sysconfig
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -13,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "build/media"
 DIST = ROOT / "dist"
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+ARM64 = sysconfig.get_platform() == "win-arm64"
+SETUP = "AirdowsSetup-arm64.exe" if ARM64 else "AirdowsSetup.exe"
 NOTICES = DIST / "THIRD-PARTY-NOTICES.txt"
 SOURCES = DIST / f"Airdows-{VERSION}-build-sources.zip"
 
@@ -67,7 +70,7 @@ def collect():
             raise ValueError(f"Unexpected download for {name}")
 
     notices = [
-        f"Airdows {VERSION} for Windows x64",
+        f"Airdows {VERSION} for Windows {'ARM64' if ARM64 else 'x64'}",
         f"Built with Python {sys.version} on Windows.",
         "Uses FFmpeg 9.1 (LGPL 2.1 or later), Zeroconf (LGPL 2.1 or later) "
         "and pystray (LGPL 3). Their unmodified sources, the application source "
@@ -147,7 +150,7 @@ def bundle_sources():
         out.write(NOTICES, NOTICES.name)
         out.writestr("upstream/changes.diff", "")
         out.writestr("upstream/BUILD.txt", (ROOT / "packaging/README.md").read_bytes())
-    files = (DIST / "AirdowsSetup.exe", NOTICES, SOURCES)
+    files = (DIST / SETUP, NOTICES, SOURCES)
     (DIST / "SHA256SUMS-Windows.txt").write_text(
         "".join(f"{checksum(path)}  {path.name}\n" for path in files), encoding="ascii"
     )

@@ -19,6 +19,7 @@ def test_valid_shortcuts_and_modifier_rules():
 
 @pytest.fixture
 def downloads(monkeypatch, tmp_path):
+    monkeypatch.setattr(packages, "_SETUP", "AirdowsSetup.exe")
     monkeypatch.setattr(packages, "__version__", "0.9.0")
     monkeypatch.setattr(packages, "default_config_dir", lambda: tmp_path)
     payload = b"MZ" + bytes(1_000_000)
@@ -76,3 +77,36 @@ def test_wrong_direction_or_conflicting_checksum_fails(downloads):
     downloads["SHA256SUMS-Windows.txt"] = b"invalid"
     with pytest.raises(ValueError, match="Conflicting"):
         packages.verified_installer("0.9.1")
+
+
+def test_native_installer_name():
+    import sysconfig
+
+    expected = (
+        "AirdowsSetup-arm64.exe" if sysconfig.get_platform() == "win-arm64" else "AirdowsSetup.exe"
+    )
+    assert expected == packages._SETUP
+
+
+def test_arm_updates_require_matching_installer_and_checksum(downloads, monkeypatch):
+    arm = "AirdowsSetup-arm64.exe"
+    monkeypatch.setattr(packages, "_SETUP", arm)
+    with pytest.raises(ValueError, match="No earlier installer"):
+        packages.previous_release()
+    with pytest.raises(ValueError, match="Missing GitHub digest"):
+        packages.verified_installer("0.9.1")
+
+    payload = b"MZ" + b"a" * 1_000_000
+    digest = hashlib.sha256(payload).hexdigest()
+    meta = json.loads(downloads["v0.9.1"])
+    meta["assets"].append(dict(meta["assets"][0], name=arm, digest="sha256:" + digest))
+    downloads["v0.9.1"] = json.dumps(meta).encode()
+    downloads[arm] = payload
+    with pytest.raises(ValueError, match="Conflicting"):
+        packages.verified_installer("0.9.1")
+    downloads["SHA256SUMS-Windows.txt"] += f"{digest}  {arm}\n".encode()
+    _, path, actual = packages.verified_installer("0.9.1")
+    assert path.name == arm and path.read_bytes() == payload and actual == digest
+    monkeypatch.setattr(packages, "_SETUP", "AirdowsSetup.exe")
+    _, other, _ = packages.verified_installer("0.9.1")
+    assert other != path and other.read_bytes() == downloads["AirdowsSetup.exe"]

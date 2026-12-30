@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       artifact_sha256:
-        description: SHA-256 of the tested Airdows-Windows-x64 artifact ZIP
+        description: SHA-256 of the tested Airdows-Windows artifact ZIP
         type: string
         required: true
 
@@ -48,25 +48,26 @@ jobs:
           jq -e --arg tag "$TAG" '.tag_name == $tag and .immutable == false' release.json
           gh api "repos/$REPO/actions/runs/$BUILD_RUN/artifacts" > artifacts.json
           id=$(jq -er --arg digest "sha256:$DIGEST" '.artifacts[] |
-              select(.name == "Airdows-Windows-x64" and .digest == $digest and .expired == false) | .id' artifacts.json)
+              select(.name == "Airdows-Windows" and .digest == $digest and .expired == false) | .id' artifacts.json)
           gh api "repos/$REPO/actions/artifacts/$id/zip" > bundle.zip
           echo "$DIGEST  bundle.zip" | sha256sum -c -
-          # Reject old bundles that contain a second Windows download.
-          unzip -Z1 bundle.zip | grep -Ei '[.]exe$' | diff - <(echo AirdowsSetup.exe)
+          # Require both native installers and reject any extra Windows downloads.
+          unzip -Z1 bundle.zip | grep -Ei '[.]exe$' | LC_ALL=C sort |
+            diff - <(printf '%s\n' AirdowsSetup-arm64.exe AirdowsSetup.exe)
           mkdir files
-          for file in AirdowsSetup.exe "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt; do
+          for file in AirdowsSetup.exe AirdowsSetup-arm64.exe "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt; do
             unzip -p bundle.zip "$file" > "files/$file"
             test -s "files/$file"
           done
           cd files
-          sha256sum AirdowsSetup.exe THIRD-PARTY-NOTICES.txt "Airdows-${TAG#v}-build-sources.zip" > ../expected
+          sha256sum AirdowsSetup.exe AirdowsSetup-arm64.exe THIRD-PARTY-NOTICES.txt "Airdows-${TAG#v}-build-sources.zip" > ../expected
           diff ../expected <(tr -d '\r' < SHA256SUMS-Windows.txt)
       - name: Add files without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for file in "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt AirdowsSetup.exe; do
+          for file in "Airdows-${TAG#v}-build-sources.zip" THIRD-PARTY-NOTICES.txt SHA256SUMS-Windows.txt AirdowsSetup.exe AirdowsSetup-arm64.exe; do
             hash=$(sha256sum "files/$file" | cut -d' ' -f1)
             existing=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .digest' release.json)
             if [[ -n "$existing" ]]; then
@@ -81,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$REPO/releases/$(jq -r .id release.json)" |
-            jq -e '[.assets[].name | select(test("[.]exe$"; "i"))] == ["AirdowsSetup.exe"]'
+            jq -e '[.assets[].name | select(test("[.]exe$"; "i"))] | sort == ["AirdowsSetup-arm64.exe", "AirdowsSetup.exe"]'
           if jq -e '.draft' release.json; then
             gh release edit "$TAG" --repo "$REPO" --draft=false --latest
           fi

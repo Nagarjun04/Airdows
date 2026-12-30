@@ -5,6 +5,13 @@ if (Test-Path .venv) { throw 'Use a new checkout without a .venv for distributio
 python -m venv .venv
 if ($LASTEXITCODE) { throw 'Failed to create build environment' }
 $python = (Resolve-Path .venv\Scripts\python.exe).Path
+$platform = & $python -c "import sysconfig; print(sysconfig.get_platform())"
+$arch = switch ($platform) {
+    'win-amd64' { 'x64' }
+    'win-arm64' { 'arm64' }
+    default { throw "Unsupported Windows platform $platform" }
+}
+if ($env:RUNNER_ARCH -and $env:RUNNER_ARCH -ne $arch) { throw "Expected native Python for $env:RUNNER_ARCH" }
 $wheel = Get-Item build\media\av-19.1.0-*.whl
 & $python -m pip install -c packaging\constraints.txt $wheel.FullName -e '.[build]'
 if ($LASTEXITCODE) { throw 'Dependency installation failed' }
@@ -18,11 +25,18 @@ if ($LASTEXITCODE) { throw 'Unexpected media runtime' }
 & $python packaging\distribution.py prepare
 if ($LASTEXITCODE) { throw 'License or version resource generation failed' }
 .\build.ps1 -Release
+& $python packaging\check_architecture.py $arch
+if ($LASTEXITCODE) { throw 'Application architecture validation failed' }
 $compiler = $env:ISCC
 if (!$compiler) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
 $version = (Get-Item dist\Airdows.exe).VersionInfo.ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Airdows version resource' }
 $compilerArgs = @("/DAppVersion=$version")
+$setup = 'dist\AirdowsSetup.exe'
+if ($arch -eq 'arm64') {
+    $compilerArgs += '/DArm64Build'
+    $setup = 'dist\AirdowsSetup-arm64.exe'
+}
 $thumbprint = $env:AIRDOWS_SIGN_THUMBPRINT
 if ($thumbprint) {
     if ($thumbprint -notmatch '^[a-f0-9]{40}$') { throw 'Invalid signing certificate thumbprint' }
@@ -33,7 +47,7 @@ if ($thumbprint) {
 }
 & $compiler @compilerArgs packaging\Airdows.iss
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }
-foreach ($file in 'dist\Airdows.exe', 'dist\AirdowsSetup.exe') {
+foreach ($file in 'dist\Airdows.exe', $setup) {
     $signature = Get-AuthenticodeSignature $file
     if ($thumbprint -and ($signature.Status -ne 'Valid' -or
         $signature.SignerCertificate.Thumbprint -ne $thumbprint -or !$signature.TimeStamperCertificate)) {

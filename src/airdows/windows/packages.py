@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import sysconfig
 import tempfile
 from pathlib import Path
 
@@ -13,7 +14,8 @@ from ..updates import REPOSITORY
 from .powershell import run_script
 
 _API = "https://api.github.com/repos/Nagarjun04/Airdows/releases"
-_SETUP = "AirdowsSetup.exe"
+# Match the running build, including when x64 is emulated on Windows on Arm.
+_SETUP = "AirdowsSetup-arm64.exe" if sysconfig.get_platform() == "win-arm64" else "AirdowsSetup.exe"
 pending = None
 legacy_approved = False
 

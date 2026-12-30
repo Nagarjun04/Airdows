@@ -1,4 +1,4 @@
-# Windows x64 distribution. PyAV is built separately from its source archive.
+# Windows x64 and ARM64 distributions. PyAV is built separately from its source archive.
 av==19.1.0
 altgraph==0.17.5
 cffi==2.1.1

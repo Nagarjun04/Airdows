@@ -12,9 +12,17 @@ AppUpdatesURL=https://github.com/Nagarjun04/Airdows/releases
 VersionInfoVersion={#AppVersion}.0
 VersionInfoDescription=Airdows Setup
 PrivilegesRequired=lowest
+#ifdef Arm64Build
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+MinVersion=10.0.22000
+OutputBaseFilename=AirdowsSetup-arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
+OutputBaseFilename=AirdowsSetup
+#endif
 DefaultDirName={localappdata}\Programs\Airdows
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
@@ -22,7 +30,6 @@ DisableDirPage=no
 WizardStyle=modern
 SetupIconFile=..\build\Airdows.ico
 OutputDir=..\dist
-OutputBaseFilename=AirdowsSetup
 Compression=lzma2/fast
 SolidCompression=yes
 Uninstallable=yes
