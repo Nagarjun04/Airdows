@@ -8,7 +8,7 @@ Play audio from your iPhone through your Windows speakers or headphones. Airdows
 [![License MIT](https://img.shields.io/badge/license-MIT-006b51)](LICENSE)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-FFDD00?logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/nagarjun4)
 
-**[Windows x64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · **[Windows ARM64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup-arm64.exe)** · [Website](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
+**[Windows x64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup.exe)** · **[Windows ARM64 Setup](https://github.com/Nagarjun04/Airdows/releases/latest/download/AirdowsSetup-arm64.exe)** · [Airdows for Windows](https://nagarjun04.github.io/Airdows/) · [Release notes](https://github.com/Nagarjun04/Airdows/releases/latest) · [Troubleshooting](#troubleshooting) · [Contribute](CONTRIBUTING.md)
 
 ## Airdows 0.9.3
 
@@ -114,6 +114,8 @@ To open it again, press **Win + R** and enter `%LOCALAPPDATA%\Airdows\Scripts\ai
 </details>
 
 ## Connect an iPhone
+
+See the [iPhone to Windows AirPlay setup guide](https://nagarjun04.github.io/Airdows/iphone-audio-to-windows/) for a walkthrough and connection checks.
 
 1. Join the same trusted Wi-Fi network on both devices. Start Airdows and wait for **Ready**. Use **Rename speaker** in the tray menu to give the speaker a name like *Desk*.
 2. Play audio in Spotify, Apple Music, Podcasts, or another app. Open **Control Center**, press and hold **Now Playing**, tap **AirPlay**, and select your speaker. In Spotify, use the iPhone’s AirPlay picker even if the speaker is missing from the Spotify Connect list.

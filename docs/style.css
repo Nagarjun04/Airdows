@@ -291,8 +291,10 @@ strong { color: var(--fg); font-weight: 550; }
 figcaption { font: .81rem/1.5 var(--mono); text-align: center; color: var(--muted); margin-top: 1.7rem; }
 .faq-inner { grid-template-columns: 35% 1fr; align-items: start; }
 .faq-inner .eyebrow { color: var(--lilac); }
-.text-link, details a { display: inline-block; color: var(--green); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #528668; font-weight: 500; }
-.text-link:hover, details a:hover { color: var(--fg); }
+.text-link, details a, .setup li a, #install-notes a, .guide-copy a { color: var(--green); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #528668; font-weight: 500; }
+.text-link { display: inline-block; }
+.text-link:hover, details a:hover, .setup li a:hover, #install-notes a:hover, .guide-copy a:hover { color: var(--fg); }
+.setup-guide, .guide main .text-link { margin-top: 1.8rem; }
 .faq-inner .text-link { margin-top: 1.65rem; }
 details { border-bottom: 1px solid #34383f; }
 details:first-child { border-top: 1px solid #34383f; }
@@ -446,6 +448,28 @@ body:has(dialog[open]) { overflow: hidden; }
   .hero-inner { padding-block: clamp(2.2rem, 6.1vh, 3.6rem); }
   h1 { margin-block: 1.25rem; }
   .benefits { padding-block: 1.85rem; }
+}
+.guide-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32%;
+  align-items: center;
+  gap: 5%;
+  padding-block: clamp(3rem, 6vw, 6rem);
+}
+.guide-intro .eyebrow span { color: var(--soft); font: inherit; letter-spacing: inherit; }
+.guide h1 { font-size: clamp(4rem, 7.4vw, 7rem); line-height: .89; text-wrap: balance; }
+.guide-intro figure { text-align: center; color: var(--soft); font-size: .9rem; }
+.guide-intro img { display: block; width: min(100%, 17rem); height: auto; border-radius: 1rem; margin: 0 auto 1rem; box-shadow: 0 18px 48px #0005; }
+.guide-copy { max-width: 46rem; padding-block: clamp(3.25rem, 6.5vw, 6rem); }
+.guide-copy .large { font-size: clamp(2.9rem, 6vw, 4.4rem); text-wrap: balance; }
+.guide-copy > h3 { margin: 2.25rem 0 .75rem; line-height: 1.35; }
+.guide-copy p:not(.eyebrow) { color: var(--soft); line-height: 1.68; font-size: 1.05rem; }
+.guide-copy p + p { margin-top: .85rem; }
+@media (max-width: 42rem) {
+  .guide-intro { grid-template-columns: 1fr; gap: 2.5rem; }
+  .guide h1 { font-size: clamp(3.2rem, 14vw, 5rem); }
+  .guide-intro img { width: 12.5rem; }
+  .guide-copy p:not(.eyebrow) { font-size: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
