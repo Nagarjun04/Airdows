@@ -1,4 +1,4 @@
-# Use a fresh Windows x64 Python 3.13 installation with MSVC build tools.
+# Use a fresh native Windows x64 or ARM64 Python 3.13 installation with MSVC build tools.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\build\media')
 $url = 'https://files.pythonhosted.org/packages/63/8f/2fde0455ca6da60fbb9a6f0e0d6b90f969ebd017207ffe83f4b5991513aa/av-19.1.0.tar.gz'
