@@ -114,6 +114,9 @@ h1 span { color: var(--green); }
   border-radius: .47rem;
 }
 .button svg { flex: none; width: 1.22rem; height: 1.22rem; }
+.button span { text-align: left; }
+.button small { display: block; margin-top: .28rem; font-size: .76rem; font-weight: 470; letter-spacing: 0; }
+.secondary small { color: var(--soft); }
 .primary { background: var(--green); color: #0b2217; box-shadow: 0 4px 0 #3aa76d; }
 .primary:hover { background: #a3ffca; transform: translateY(-2px); }
 .primary:active { transform: translateY(3px); box-shadow: 0 1px 0 #3aa76d; }
@@ -129,7 +132,7 @@ h1 span { color: var(--green); }
 }
 .meta > * { display: flex; align-items: center; gap: inherit; }
 .meta > * + *::before { content: ""; width: 3px; height: 3px; background: #626975; }
-.meta a:last-child { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #69717c; }
+.meta a:not(:first-child) { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #69717c; }
 .install-info { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .45rem; color: var(--muted); font-size: .89rem; }
 .install-info a { padding-block: .32rem; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #69717c; }
 .install-info a:hover { color: var(--green); }
@@ -258,6 +261,8 @@ dialog h2 { margin: 0 1.5rem 1rem 0; line-height: 1.2; }
 dialog .close { position: absolute; top: 1rem; right: 1rem; font-size: 1.75rem; line-height: 1; padding: .2rem .5rem; border: 0; background: none; }
 dialog .close:hover { color: var(--green); }
 code { font: .87rem/1.65 var(--mono); overflow-wrap: anywhere; }
+#checksum label { display: block; margin: 1rem 0 .4rem; color: var(--soft); }
+#verify-arch { font: inherit; width: 100%; padding: .7rem; color: var(--fg); border: 1px solid #515660; background: var(--bg); border-radius: .45rem; }
 .command, .hash { padding: .88rem; border-radius: .45rem; background: var(--bg); margin-block: 1rem; }
 .command { display: flex; align-items: center; gap: .8rem; justify-content: space-between; }
 .hash { display: block; color: var(--green); margin-bottom: 1.5rem; }
@@ -280,6 +285,7 @@ body:has(dialog[open]) { overflow: hidden; }
   .hero-inner { grid-template-columns: 55% 45%; }
   .button { font-size: .94rem; padding-inline: .89rem; min-height: 3.38rem; }
   .button svg { width: 1.09rem; height: 1.09rem; }
+  .button small { font-size: .72rem; }
   .lead { max-width: 21em; }
   .meta { font-size: .8rem; gap: .59rem; }
   .benefit { flex-direction: column; align-items: flex-start; gap: .7rem; padding-inline: 1.3rem .6rem; }
@@ -342,6 +348,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .lead { font-size: 1.025rem; line-height: 1.55; max-width: 23rem; }
   .buttons { flex-direction: column; gap: .95rem; }
   .buttons .button { width: min(100%, 22rem); min-height: 3.2rem; }
+  .button span { min-width: 9.1rem; }
+  #verify-arch { font-size: .84rem; padding-inline: .35rem; }
   .meta { font-size: .75rem; gap: .34rem; margin-top: 1.32rem; }
   .art { width: min(99%, 23rem); }
   .benefits { grid-template-columns: 1fr; padding-block: .85rem; }

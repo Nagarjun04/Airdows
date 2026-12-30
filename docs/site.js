@@ -56,6 +56,23 @@ if (typeof viewer.showModal === "function") {
 }
 
 if (typeof dialog.showModal === "function") {
+  const arch = dialog.querySelector("#verify-arch");
+  const hash = dialog.querySelector(".hash");
+  const x64Hash = hash.textContent;
+  function showInstaller(cpu) {
+    arch.value = cpu;
+    const file = document.querySelector("#download-" + cpu).pathname.split("/").pop();
+    command.textContent = "Get-FileHash .\\" + file + " -Algorithm SHA256";
+    hash.textContent = arch.selectedOptions[0].dataset.digest || x64Hash;
+    copy.textContent = "Copy";
+    notice.textContent = "";
+  }
+  for (const option of arch.options) {
+    const link = document.querySelector("#download-" + option.value);
+    link.addEventListener("click", () => showInstaller(option.value));
+  }
+  arch.addEventListener("change", () => showInstaller(arch.value));
+  showInstaller(arch.value);
   verify.setAttribute("aria-haspopup", "dialog");
   verify.addEventListener("click", event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
