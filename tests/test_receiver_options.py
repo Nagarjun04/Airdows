@@ -415,6 +415,29 @@ def test_settings_actions_and_compact_player(tmp_path):
     subprocess.run([sys.executable, __file__, str(tmp_path)], env=env, timeout=45, check=True)
 
 
+def _assert_clickable_center(widget):
+    # The hosted Windows desktop can be covered by another process. Check
+    # clipping and stacking inside the settings window, in Tk coordinates.
+    assert widget.winfo_viewable()
+    assert widget.winfo_width() > 1 and widget.winfo_height() > 1
+    x, y = widget.winfo_width() // 2, widget.winfo_height() // 2
+    while widget is not widget.winfo_toplevel():
+        x += widget.winfo_x()
+        y += widget.winfo_y()
+        parent = widget.master
+        assert 0 <= x < parent.winfo_width() and 0 <= y < parent.winfo_height()
+        # winfo_children lists siblings from lowest to highest in the stack.
+        top = next(
+            child
+            for child in reversed(parent.winfo_children())
+            if child.winfo_viewable()
+            and child.winfo_x() <= x < child.winfo_x() + child.winfo_width()
+            and child.winfo_y() <= y < child.winfo_y() + child.winfo_height()
+        )
+        assert top is widget, f"{top} obscures {widget} at {(x, y)}"
+        widget = parent
+
+
 def _exercise_player(tmp_path):
     import tkinter as tk
 
@@ -493,13 +516,7 @@ def _exercise_player(tmp_path):
                 for b in tools.body.winfo_children()
                 if isinstance(b, tk.Checkbutton) and b["text"] == "Allow requests to switch senders"
             )
-            assert (
-                handoff.winfo_containing(
-                    handoff.winfo_rootx() + handoff.winfo_width() // 2,
-                    handoff.winfo_rooty() + handoff.winfo_height() // 2,
-                )
-                is handoff
-            )
+            _assert_clickable_center(handoff)
             handoff.invoke()
             assert cfg.allow_handoff
             tools.page("Updates")
